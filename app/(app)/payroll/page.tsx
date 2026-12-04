@@ -1,31 +1,34 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase';
-import { calcMonthlyPayslip } from '@/lib/malaysia-payroll'; import { ageOn, fmt, loadSettings, sumMoney } from '@/lib/util'; import { useT } from '@/lib/i18n';
+import { calcMonthlyPayslip, DEFAULT_SETTINGS } from '@/lib/malaysia-payroll'; import { ageOn, fmt, loadSettings, sumMoney } from '@/lib/util'; import { useT } from '@/lib/i18n';
 import PayrollSummary from '@/components/PayrollSummary';
 export default function Payroll() {
   const { isAdmin, company, branch } = useApp(); const { t, months } = useT(); const now = new Date();
   const [y, setY] = useState(now.getFullYear()), [m, setM] = useState(now.getMonth() + 1);
-  const [emps, setEmps] = useState<any[]>([]), [inp, setInp] = useState<any>({}), [rows, setRows] = useState<any[]>([]), [run, setRun] = useState<any>(null), [saved, setSaved] = useState<any[]>([]), [msg, setMsg] = useState('');
+  const [emps, setEmps] = useState<any[]>([]), [inp, setInp] = useState<any>({}), [rows, setRows] = useState<any[]>([]), [run, setRun] = useState<any>(null), [saved, setSaved] = useState<any[]>([]), [msg, setMsg] = useState(''), [att, setAtt] = useState<any[]>([]);
   useEffect(() => { if (!isAdmin) return; (async () => {
     let q = supabase.from('employees').select('*').order('full_name'); if (branch !== 'all') q = q.eq('branch_id', branch);
     const { data } = await q; const start = new Date(y, m - 1, 1); const end = new Date(y, m, 0); setEmps((data || []).filter((e: any) => (!e.last_day || new Date(e.last_day) >= start) && (!e.start_date || new Date(e.start_date) <= end)));
-    const { data: r } = await supabase.from('payroll_runs').select('*').eq('period_year', y).eq('period_month', m).is('branch_id', null).maybeSingle(); setRun(r); setRows([]); setMsg('');
+    const { data: r } = await supabase.from('payroll_runs').select('*').eq('period_year', y).eq('period_month', m).is('branch_id', null).maybeSingle(); setRun(r); setRows([]); setMsg(''); setAtt([]);
     // Saved payslips of this month (so the summary shows even before pressing Calculate)
     if (r) { const { data: ps } = await supabase.from('payslips').select('*, employees(branch_id)').eq('run_id', r.id); setSaved((ps || []).filter((p: any) => branch === 'all' || p.employees?.branch_id === branch)); } else setSaved([]);
   })(); }, [y, m, branch, isAdmin]);
   if (!isAdmin) return <p>{t('Admins only.')}</p>;
   const locked = run?.status === 'finalized';
-  // Pull unpaid-leave days and overtime from the Attendance system (same Supabase database)
+  // Pull hours, overtime and leave from the Attendance website (same Supabase database). Rates come from Settings → Payroll Settings → "attendance".
   async function pullAttendance() {
     const { data, error } = await supabase.rpc('att_payroll_pull', { p_year: y, p_month: m });
-    if (error) { setMsg('Attendance sync: ' + error.message); return; }
-    const next: any = { ...inp }; let n = 0, miss = 0;
+    if (error) { setMsg('Attendance sync: ' + error.message + (/att_payroll_pull|function/i.test(error.message) ? ' — run supabase/6_phase3.sql in Supabase first.' : '')); return; }
+    const S = await loadSettings(company.id); const A = { ...DEFAULT_SETTINGS.attendance!, ...(S.attendance || {}) };
+    const next: any = { ...inp }, sum: any[] = []; let n = 0, miss = 0;
     (data || []).forEach((a: any) => { const e = emps.find((x: any) => x.id === a.employee_id); if (!e) return; n++; if (a.any_missing) miss++;
-      const otPay = (+e.basic_salary / 26 / 8) * 1.5 * +a.ot_h;   // basic ÷ 26 ÷ 8 × 1.5 × overtime hours
-      next[e.id] = { ...next[e.id], days: +a.unpaid_days ? String(a.unpaid_days) : '', add: otPay > 0 ? otPay.toFixed(2) : '' }; });
-    setInp(next); setRows([]);
-    setMsg(`Attendance pulled for ${n} employee(s): unpaid leave days and overtime pay filled in.` + (miss ? ` ${miss} person(s) have a missing clock-out in this month. Please check in Attendance.` : '') + ' Check the figures, then press Calculate.');
+      const hourly = +e.basic_salary / A.daysPerMonth / A.hoursPerDay;
+      const otPay = hourly * A.otRate * +a.ot_h + hourly * A.restDayOtRate * +(a.ot_rest_h || 0);   // work-day overtime + (optional) rest-day / holiday hours
+      next[e.id] = { ...next[e.id], days: +a.unpaid_days ? String(a.unpaid_days) : '', add: otPay > 0 ? otPay.toFixed(2) : '' };
+      sum.push({ id: e.id, name: e.full_name, worked: +a.worked_h, brk: +a.break_h, ot: +a.ot_h, rest: +(a.ot_rest_h || 0), days: +a.days_worked, unpaid: +a.unpaid_days, paid: +(a.paid_leave_days || 0), missing: !!a.any_missing, otPay }); });
+    setInp(next); setRows([]); setAtt(sum);
+    setMsg(`Attendance pulled for ${n} employee(s): unpaid leave days and overtime pay filled in (overtime = basic ÷ ${A.daysPerMonth} ÷ ${A.hoursPerDay} × ${A.otRate}${A.restDayOtRate ? `, rest-day hours × ${A.restDayOtRate}` : ', rest-day hours are shown but not paid automatically'}).` + (miss ? ` ${miss} person(s) have a missing clock-out in this month. Please check in Attendance.` : '') + ' Check the figures, then press Calculate.');
   }
   async function calculate() {
     if (!emps.length) { setMsg(t('No employees to calculate. Import employees first (Employees → Import).')); return; }
@@ -59,6 +62,8 @@ export default function Payroll() {
     <button className="btn2" onClick={() => save(false)} disabled={locked || !rows.length}>{t('Save draft')}</button>
     <button className="btn" onClick={() => confirm(t('Finalize? Staff will see payslips.')) && save(true)} disabled={locked || !rows.length}>{t('Finalize')}</button></div>
     {msg && <p className="text-sm">{msg}</p>}
+    {att.length > 0 && <div className="card overflow-x-auto"><b className="text-sm">{t('From the Attendance website')} — {label}</b><table className="w-full mt-1"><thead><tr><th>{t('Employee')}</th><th>{t('Days worked')}</th><th>{t('Worked h')}</th><th>{t('Break h')}</th><th>{t('Overtime h')}</th><th>{t('Rest-day / holiday h')}</th><th>{t('Paid leave days')}</th><th>{t('Unpaid leave days')}</th><th>{t('Overtime pay')}</th><th></th></tr></thead><tbody>
+      {att.map(a => <tr key={a.id}><td>{a.name}</td><td>{a.days}</td><td>{a.worked}</td><td>{a.brk}</td><td>{a.ot}</td><td>{a.rest}</td><td>{a.paid}</td><td>{a.unpaid}</td><td>{fmt(a.otPay)}</td><td>{a.missing ? <span className="text-amber-700 text-xs">{t('Missing clock-out')}</span> : ''}</td></tr>)}</tbody></table></div>}
     <div className="grid xl:grid-cols-[1fr_minmax(340px,420px)] gap-4 items-start">
       <div className="space-y-2"><div className="card overflow-x-auto"><table className="w-full"><thead><tr><th>{t('Employee')}</th><th>{t('Basic')}</th><th>{t('Unpaid days')}</th><th>{t('Additions')}</th><th>{t('Other ded.')}</th><th>{t('Zakat')}</th>{rows.length > 0 && <><th>{t('Gross')}</th><th>{t('EPF (Employee)')}</th><th>{t('SOCSO (Employee)')}</th><th>{t('EIS (Employee)')}</th><th>{t('PCB')}</th><th>{t('Net')}</th><th>{t('EPF (Employer)')}</th><th>{t('SOCSO (Employer)')}</th><th>{t('EIS (Employer)')}</th><th>{t('HRDF (Employer)')}</th><th>{t('ER cost')}</th></>}</tr></thead><tbody>
         {emps.map(e => { const r = rows.find(x => x.e.id === e.id)?.res; return <tr key={e.id}><td>{e.full_name}</td><td>{fmt(e.basic_salary)}</td>

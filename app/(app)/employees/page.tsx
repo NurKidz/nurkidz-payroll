@@ -1,7 +1,7 @@
 'use client';
 // Employees: import the PayrollPanda sheet, search, edit, archive / restore, delete (single + bulk), add, export.
 import { useEffect, useMemo, useState } from 'react'; import * as XLSX from 'xlsx';
-import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase'; import { fmt } from '@/lib/util'; import { useT } from '@/lib/i18n';
+import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase'; import { fmt } from '@/lib/util'; import { useT } from '@/lib/i18n'; import CustomDetails from '@/components/CustomDetails';
 import { CHILD_BANDS, CHILD_STUDYING, FIELDS, LEAVE_REASONS, SECTIONS, exportRows, parseRows } from '@/lib/employee-import';
 const chunk = <T,>(a: T[], n: number) => { const o: T[][] = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -77,12 +77,12 @@ export default function Employees() {
   async function saveEd() {
     const e = { ...ed }; if (!String(e.full_name || '').trim()) { say(t('Full name is required.'), true); return; }
     const row: any = {}; for (const f of FIELDS) { let v = e[f.key]; if (f.type === 'num') v = +v || 0; else if (f.type === 'pct') v = (+v || 0) / 100; else if (f.type === 'date') v = v || null; else if (f.type === 'bool') v = !!v; else if (f.type === 'branch') v = v || null; else v = (typeof v === 'string' ? v.trim() : v) || null; row[f.key] = v; }
-    row.employee_code = (e.employee_code || '').trim(); row.children = e.children || []; row.full_name = row.full_name.replace(/\s+/g, ' ');
+    row.employee_code = (e.employee_code || '').trim(); row.children = e.children || []; row.custom = e.custom && typeof e.custom === 'object' ? e.custom : {}; row.full_name = row.full_name.replace(/\s+/g, ' ');
     setBusy(t('Saving…')); const { error } = e.id ? await supabase.from('employees').update(row).eq('id', e.id)
       : await supabase.from('employees').insert({ ...row, company_id: company.id, import_key: 'manual|' + (crypto as any).randomUUID() });
     setBusy(''); if (error) { say(error.message, true); return; } setEd(null); say(t('Saved.')); await load();
   }
-  const exportXlsx = () => { const ws = XLSX.utils.json_to_sheet(exportRows(shown, branches)); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Employees'); XLSX.writeFile(wb, `Employee_Master_List_${view}.xlsx`); };
+  const exportXlsx = () => { const ws = XLSX.utils.json_to_sheet(exportRows(shown, branches).map((r: any, i: number) => ({ ...r, ...Object.fromEntries(Object.entries(shown[i]?.custom || {}).map(([k, v]) => ['* ' + k, v])) }))); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Employees'); XLSX.writeFile(wb, `Employee_Master_List_${view}.xlsx`); };
   const ids = [...sel];
   return (<div className="space-y-3">
     <div className="flex flex-wrap gap-2 items-center"><h1 className="text-xl font-semibold mr-auto">{t('Employees')} <span className="text-sm font-normal text-slate-500">({t('{a} active · {b} archived', { a: nActive, b: nArch })})</span></h1>
@@ -105,7 +105,7 @@ export default function Employees() {
     <div className="card overflow-x-auto"><table className="w-full"><thead><tr><th><input type="checkbox" checked={allSel} onChange={() => setSel(allSel ? new Set() : new Set(visible.map(e => e.id)))} aria-label={t('Select all shown')} /></th><th>{t('ID')}</th><th>{t('Name')}</th><th>{t('IC')}</th><th>{t('Position')}</th><th>{t('Branch')}</th><th>{t('Basic (RM)')}</th><th>{t('Start')}</th>{view !== 'active' && <th>{t('Last day / reason')}</th>}<th></th></tr></thead><tbody>
       {visible.map(e => <tr key={e.id}><td><input type="checkbox" checked={sel.has(e.id)} onChange={() => toggle(e.id)} /></td><td>{e.employee_code}</td><td className="font-medium">{e.full_name}</td><td>{e.id_number}</td><td>{e.position}</td><td>{bname(e.branch_id)}</td><td>{fmt(e.basic_salary)}</td><td>{dmy(e.start_date)}</td>
         {view !== 'active' && <td>{e.last_day ? `${dmy(e.last_day)}${e.leave_reason ? ' · ' + t(e.leave_reason) : ''}` : ''}</td>}
-        <td className="whitespace-nowrap space-x-1"><button className="btn2" onClick={() => setEd({ ...e, epf_employee_rate: Math.round((+e.epf_employee_rate || 0) * 10000) / 100, epf_vol_employee_rate: Math.round((+e.epf_vol_employee_rate || 0) * 10000) / 100, epf_vol_employer_rate: Math.round((+e.epf_vol_employer_rate || 0) * 10000) / 100, children: e.children || [] })}>{t('Edit')}</button>
+        <td className="whitespace-nowrap space-x-1"><button className="btn2" onClick={() => setEd({ ...e, custom: e.custom || {}, epf_employee_rate: Math.round((+e.epf_employee_rate || 0) * 10000) / 100, epf_vol_employee_rate: Math.round((+e.epf_vol_employee_rate || 0) * 10000) / 100, epf_vol_employer_rate: Math.round((+e.epf_vol_employer_rate || 0) * 10000) / 100, children: e.children || [] })}>{t('Edit')}</button>
           {e.last_day ? <button className="btn2" onClick={() => restore([e.id])}>{t('Restore')}</button> : <button className="btn2" onClick={() => setArc({ ids: [e.id], date: today(), reason: 'Resigned' })}>{t('Archive')}</button>}
           <button className="btn2 text-red-600" onClick={() => remove([e.id])}>{t('Delete')}</button></td></tr>)}</tbody></table>
       {!shown.length && <p className="text-sm text-slate-500 p-2">{list.length ? t('No employees match.') : t('No employees yet — press Import XLSX/CSV and choose the PayrollPanda Employees.xlsx file.')}</p>}
@@ -120,6 +120,7 @@ export default function Employees() {
           : f.type === 'branch' ? <select className="inp" value={ed.branch_id || ''} onChange={x => setEd({ ...ed, branch_id: x.target.value })}><option value="">—</option>{branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
           : f.options ? <select className="inp" value={ed[f.key] || ''} onChange={x => setEd({ ...ed, [f.key]: x.target.value })}><option value="">—</option>{[...new Set([...(f.options), ...(ed[f.key] ? [ed[f.key]] : [])])].map(o => <option key={o} value={o}>{t(o)}</option>)}</select>
           : <input className="inp" type={f.type === 'date' ? 'date' : f.type === 'num' || f.type === 'pct' ? 'number' : 'text'} step="any" value={ed[f.key] ?? ''} onChange={x => setEd({ ...ed, [f.key]: x.target.value })} />}</label>)}</div></div>)}
+      <div className="mb-3 border rounded p-2"><CustomDetails value={ed.custom} onChange={c => setEd({ ...ed, custom: c })} title={t('Extra details (add your own, e.g. Husband name)')} /></div>
       <div className="mb-3"><div className="text-xs font-semibold uppercase text-slate-500 mb-1">{t('Dependent children (PCB relief)')}</div>
         {(ed.children || []).map((c: any, i: number) => { const up = (k: string, v: any) => setEd({ ...ed, children: ed.children.map((x: any, j: number) => j === i ? { ...x, [k]: v } : x) });
           return <div key={i} className="flex flex-wrap gap-2 mb-1 items-end"><label className="text-xs">{t('Age band')}<select className="inp" value={c.band || 'Under 18'} onChange={x => up('band', x.target.value)}>{CHILD_BANDS.map(b => <option key={b} value={b}>{t(b)}</option>)}</select></label>

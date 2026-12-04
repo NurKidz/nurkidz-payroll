@@ -13,6 +13,8 @@ export interface PayrollSettings {
   eis: { wageCap: number; employeeRate: number; employerRate: number };
   hrdfRate: number;
   unpaidLeaveDivisor: number; // default 26
+  /** Overtime from the Attendance website: hourly rate = basic ÷ daysPerMonth ÷ hoursPerDay. restDayOtRate 0 = rest-day / holiday hours are NOT paid automatically. */
+  attendance?: { daysPerMonth: number; hoursPerDay: number; otRate: number; restDayOtRate: number };
   pcb: { individualRelief: number; spouseRelief: number; childRelief: number; childTertiaryRelief: number;
          childOkuRelief: number; childOkuTertiaryRelief: number; epfReliefCap: number;
          lowIncomeRebate: number; rebateChargeableLimit: number;
@@ -26,6 +28,7 @@ export const DEFAULT_SETTINGS: PayrollSettings = {
   eis: { wageCap: 6000, employeeRate: 0.002, employerRate: 0.002 },
   hrdfRate: 0.01,
   unpaidLeaveDivisor: 26,
+  attendance: { daysPerMonth: 26, hoursPerDay: 8, otRate: 1.5, restDayOtRate: 0 },
   pcb: { individualRelief: 9000, spouseRelief: 4000, childRelief: 2000, childTertiaryRelief: 8000,
          childOkuRelief: 6000, childOkuTertiaryRelief: 14000, epfReliefCap: 4000,
          lowIncomeRebate: 400, rebateChargeableLimit: 35000,

@@ -30,14 +30,16 @@ function Company({ company, branches, run }: any) {
 function PayrollRates({ company, run, setMsg }: any) {
   const { t: tr } = useT(); const [t, setT] = useState('');
   useEffect(() => { loadSettings(company.id).then(s => setT(jsonSafe(s))).catch(() => setT(jsonSafe(DEFAULT_SETTINGS))); }, [company.id]);
-  return (<div className="card space-y-2"><p className="text-sm text-slate-600">{tr('EPF rates/brackets, SOCSO/EIS rates & caps, HRDF %, unpaid-leave divisor, PCB reliefs and tax bands. Paste the official PERKESO table into socso.table as [{upTo, employeeCat1, employerCat1, employerCat2}].')}</p>
+  return (<div className="card space-y-2"><p className="text-sm text-slate-600">{tr('EPF rates/brackets, SOCSO/EIS rates & caps, HRDF %, unpaid-leave divisor, PCB reliefs and tax bands. The "attendance" block sets overtime pay from the Attendance website: daysPerMonth, hoursPerDay, otRate (work-day overtime) and restDayOtRate (0 = rest-day/holiday hours are not paid automatically; use 2 for double pay). Paste the official PERKESO table into socso.table as [{upTo, employeeCat1, employerCat1, employerCat2}].')}</p>
     <textarea className="inp font-mono h-96" value={t} onChange={e => setT(e.target.value)} />
     <div className="flex gap-2"><button className="btn" onClick={() => { let j: any; try { j = JSON.parse(t); } catch (x: any) { setMsg({ t: tr('Not valid JSON: {m}', { m: x.message }), bad: true }); return; } run(async () => supabase.from('statutory_settings').upsert({ company_id: company.id, settings: j, updated_at: new Date().toISOString() }), 'Rates saved.'); }}>{tr('Save rates')}</button>
       <button className="btn2" onClick={() => setT(jsonSafe(DEFAULT_SETTINGS))}>{tr('Reset to defaults')}</button></div></div>);
 }
-function Jibble({ company, run }: any) {
-  const { t } = useT(); const [u, setU] = useState(company.jibble_url || '');
-  return (<div className="card space-y-2"><label className="text-xs">{t('Jibble URL')}<input className="inp" value={u} onChange={e => setU(e.target.value)} /></label><button className="btn" onClick={() => run(async () => supabase.from('companies').update({ jibble_url: u.trim() }).eq('id', company.id))}>{t('Save')}</button><p className="text-xs text-slate-500">{t('Webhook/API: placeholder for a later phase.')}</p></div>);
+function Jibble({ company, run }: any) {   // kept under the old name so the tab list does not change: it now holds the Attendance website address
+  const { t } = useT(); const [u, setU] = useState(company.attendance_url || '');
+  return (<div className="card space-y-2"><label className="text-xs">{t('Attendance website address')}<input className="inp" placeholder="https://nurkidz-attendance.vercel.app" value={u} onChange={e => setU(e.target.value)} /></label>
+    <button className="btn" onClick={() => run(async () => supabase.from('companies').update({ attendance_url: u.trim() }).eq('id', company.id))}>{t('Save')}</button>
+    <p className="text-xs text-slate-500">{t('The Attendance website replaces Jibble. Hours, break, overtime and approved leave flow into Payroll automatically through the same database (Payroll → Pull from Attendance).')}</p></div>);
 }
 function Users({ company, me, run, setMsg }: any) {
   const { t } = useT(); const blank = { id: '', full_name: '', role: 'user', employee_id: '' };
