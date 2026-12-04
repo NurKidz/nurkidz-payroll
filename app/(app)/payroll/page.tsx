@@ -1,0 +1,72 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase';
+import { calcMonthlyPayslip } from '@/lib/malaysia-payroll'; import { ageOn, fmt, loadSettings, sumMoney } from '@/lib/util'; import { useT } from '@/lib/i18n';
+import PayrollSummary from '@/components/PayrollSummary';
+export default function Payroll() {
+  const { isAdmin, company, branch } = useApp(); const { t, months } = useT(); const now = new Date();
+  const [y, setY] = useState(now.getFullYear()), [m, setM] = useState(now.getMonth() + 1);
+  const [emps, setEmps] = useState<any[]>([]), [inp, setInp] = useState<any>({}), [rows, setRows] = useState<any[]>([]), [run, setRun] = useState<any>(null), [saved, setSaved] = useState<any[]>([]), [msg, setMsg] = useState('');
+  useEffect(() => { if (!isAdmin) return; (async () => {
+    let q = supabase.from('employees').select('*').order('full_name'); if (branch !== 'all') q = q.eq('branch_id', branch);
+    const { data } = await q; const start = new Date(y, m - 1, 1); const end = new Date(y, m, 0); setEmps((data || []).filter((e: any) => (!e.last_day || new Date(e.last_day) >= start) && (!e.start_date || new Date(e.start_date) <= end)));
+    const { data: r } = await supabase.from('payroll_runs').select('*').eq('period_year', y).eq('period_month', m).is('branch_id', null).maybeSingle(); setRun(r); setRows([]); setMsg('');
+    // Saved payslips of this month (so the summary shows even before pressing Calculate)
+    if (r) { const { data: ps } = await supabase.from('payslips').select('*, employees(branch_id)').eq('run_id', r.id); setSaved((ps || []).filter((p: any) => branch === 'all' || p.employees?.branch_id === branch)); } else setSaved([]);
+  })(); }, [y, m, branch, isAdmin]);
+  if (!isAdmin) return <p>{t('Admins only.')}</p>;
+  const locked = run?.status === 'finalized';
+  // Pull unpaid-leave days and overtime from the Attendance system (same Supabase database)
+  async function pullAttendance() {
+    const { data, error } = await supabase.rpc('att_payroll_pull', { p_year: y, p_month: m });
+    if (error) { setMsg('Attendance sync: ' + error.message); return; }
+    const next: any = { ...inp }; let n = 0, miss = 0;
+    (data || []).forEach((a: any) => { const e = emps.find((x: any) => x.id === a.employee_id); if (!e) return; n++; if (a.any_missing) miss++;
+      const otPay = (+e.basic_salary / 26 / 8) * 1.5 * +a.ot_h;   // basic ÷ 26 ÷ 8 × 1.5 × overtime hours
+      next[e.id] = { ...next[e.id], days: +a.unpaid_days ? String(a.unpaid_days) : '', add: otPay > 0 ? otPay.toFixed(2) : '' }; });
+    setInp(next); setRows([]);
+    setMsg(`Attendance pulled for ${n} employee(s): unpaid leave days and overtime pay filled in.` + (miss ? ` ${miss} person(s) have a missing clock-out in this month. Please check in Attendance.` : '') + ' Check the figures, then press Calculate.');
+  }
+  async function calculate() {
+    if (!emps.length) { setMsg(t('No employees to calculate. Import employees first (Employees → Import).')); return; }
+    setMsg('');
+    const S = await loadSettings(company.id);
+    const { data: prev } = await supabase.from('payslips').select('employee_id,gross,epf_ee,pcb,zakat,payroll_runs!inner(period_year,period_month)').eq('payroll_runs.period_year', y).lt('payroll_runs.period_month', m);
+    const ytd: any = {}; (prev || []).forEach((p: any) => { const o = (ytd[p.employee_id] ||= { g: 0, k: 0, p: 0, z: 0 }); o.g += +p.gross; o.k += +p.epf_ee; o.p += +p.pcb; o.z += +p.zakat; });
+    setRows(emps.map(e => { const i = inp[e.id] || {}; const t0 = ytd[e.id] || { g: 0, k: 0, p: 0, z: 0 };
+      const kids = (e.children || []).map((c: any) => { const under18 = c.band ? c.band === 'Under 18' : (c.age ?? 0) < 18; return { under18, tertiary: !under18 && !!c.studying, oku: !!c.oku, share: (c.pcb_pct ?? 100) / 100 }; });
+      const res = calcMonthlyPayslip({ basic: +e.basic_salary, additions: +(i.add || 0), unpaidLeaveDays: +(i.days || 0), otherDeductions: +(i.ded || 0), age: ageOn(e.dob, new Date(y, m - 1, 28)), epfContributing: e.epf_contributing, epfEmployeeRate: +e.epf_employee_rate, voluntaryEmployeeRate: +e.epf_vol_employee_rate, voluntaryEmployerRate: +e.epf_vol_employer_rate, socso: e.socso_category, eisContributing: e.eis_contributing, hrdfSubject: e.hrdf_subject, zakat: +(i.zakat || 0),
+        pcb: { ytdGross: t0.g, ytdEpf: t0.k, remainingMonths: 12 - m, spouseNotWorking: e.marital_status === 'Married' && /^(unemployed|not working|no)/i.test(String(e.spouse_employment || '')), children: kids, ytdPcbPaid: t0.p, ytdZakat: t0.z } }, S);
+      return { e, i, res }; }));
+  }
+  async function save(final: boolean) {
+    let r = run; if (!r) { const { data, error } = await supabase.from('payroll_runs').insert({ company_id: company.id, period_year: y, period_month: m }).select().single(); if (error) { setMsg(error.message); return; } r = data; }
+    const recs = rows.map(({ e, i, res }) => ({ run_id: r.id, company_id: company.id, employee_id: e.id, basic: e.basic_salary, additions: +(i.add || 0), unpaid_leave: res.unpaidLeave, gross: res.gross, epf_ee: res.epf.employee, socso_ee: res.socso.employee, eis_ee: res.eis.employee, pcb: res.pcb, zakat: res.zakat, other_deductions: +(i.ded || 0), net_pay: res.netPay, epf_er: res.epf.employer, socso_er: res.socso.employer, eis_er: res.eis.employer, hrdf: res.hrdf }));
+    const { error } = await supabase.from('payslips').upsert(recs, { onConflict: 'run_id,employee_id' }); if (error) { setMsg(error.message); return; }
+    if (final) { const { error: fe } = await supabase.from('payroll_runs').update({ status: 'finalized' }).eq('id', r.id); if (fe) { setMsg(fe.message); return; } r = { ...r, status: 'finalized' }; }
+    setRun(r); setSaved(recs); setMsg(final ? t('Finalized — staff can now see their payslips.') : t('Draft saved.'));
+  }
+  const set = (id: string, k: string, v: string) => setInp({ ...inp, [id]: { ...inp[id], [k]: v } });
+  // payslip-shaped rows for the summary + totals: live calculation if present, else what is saved for this month
+  const live = rows.map(({ res }) => ({ gross: res.gross, net_pay: res.netPay, epf_ee: res.epf.employee, socso_ee: res.socso.employee, eis_ee: res.eis.employee, pcb: res.pcb, zakat: res.zakat, epf_er: res.epf.employer, socso_er: res.socso.employer, eis_er: res.eis.employer, hrdf: res.hrdf }));
+  const sumRows = live.length ? live : saved; const T = (k: string) => fmt(sumMoney(live, r => r[k]));
+  const label = `${months[m - 1]} ${y}`;
+  return (<div className="space-y-3"><div className="flex flex-wrap gap-2 items-center"><h1 className="text-xl font-semibold mr-auto">{t('Payroll — {month} {year}', { month: months[m - 1], year: y })} {run && <span className="text-sm text-slate-500">({t(run.status)})</span>}</h1>
+    <select className="inp w-auto" value={m} onChange={e => setM(+e.target.value)}>{months.map((n, i) => <option key={i} value={i + 1}>{n}</option>)}</select>
+    <input className="inp w-24" type="number" value={y} onChange={e => setY(+e.target.value)} />
+    <button className="btn2" onClick={pullAttendance} disabled={locked}>{t('Pull from Attendance')}</button>
+    <button className="btn" onClick={calculate} disabled={locked}>{t('Calculate')}</button>
+    <button className="btn2" onClick={() => save(false)} disabled={locked || !rows.length}>{t('Save draft')}</button>
+    <button className="btn" onClick={() => confirm(t('Finalize? Staff will see payslips.')) && save(true)} disabled={locked || !rows.length}>{t('Finalize')}</button></div>
+    {msg && <p className="text-sm">{msg}</p>}
+    <div className="grid xl:grid-cols-[1fr_minmax(340px,420px)] gap-4 items-start">
+      <div className="space-y-2"><div className="card overflow-x-auto"><table className="w-full"><thead><tr><th>{t('Employee')}</th><th>{t('Basic')}</th><th>{t('Unpaid days')}</th><th>{t('Additions')}</th><th>{t('Other ded.')}</th><th>{t('Zakat')}</th>{rows.length > 0 && <><th>{t('Gross')}</th><th>{t('EPF (Employee)')}</th><th>{t('SOCSO (Employee)')}</th><th>{t('EIS (Employee)')}</th><th>{t('PCB')}</th><th>{t('Net')}</th><th>{t('EPF (Employer)')}</th><th>{t('SOCSO (Employer)')}</th><th>{t('EIS (Employer)')}</th><th>{t('HRDF (Employer)')}</th><th>{t('ER cost')}</th></>}</tr></thead><tbody>
+        {emps.map(e => { const r = rows.find(x => x.e.id === e.id)?.res; return <tr key={e.id}><td>{e.full_name}</td><td>{fmt(e.basic_salary)}</td>
+          {['days', 'add', 'ded', 'zakat'].map(k => <td key={k}><input className="inp w-20" disabled={locked} value={inp[e.id]?.[k] || ''} onChange={ev => set(e.id, k, ev.target.value)} /></td>)}
+          {r && <><td>{fmt(r.gross)}</td><td>{fmt(r.epf.employee)}</td><td>{fmt(r.socso.employee)}</td><td>{fmt(r.eis.employee)}</td><td>{fmt(r.pcb)}</td><td className="font-medium">{fmt(r.netPay)}</td><td>{fmt(r.epf.employer)}</td><td>{fmt(r.socso.employer)}</td><td>{fmt(r.eis.employer)}</td><td>{fmt(r.hrdf)}</td><td>{fmt(r.employerCost)}</td></>}</tr>; })}</tbody>
+        {rows.length > 0 && <tfoot><tr className="font-semibold bg-slate-50"><td>{t('Total')}</td><td colSpan={5}></td><td>{T('gross')}</td><td>{T('epf_ee')}</td><td>{T('socso_ee')}</td><td>{T('eis_ee')}</td><td>{T('pcb')}</td><td>{T('net_pay')}</td><td>{T('epf_er')}</td><td>{T('socso_er')}</td><td>{T('eis_er')}</td><td>{T('hrdf')}</td><td>{fmt(summarizeCost(live))}</td></tr></tfoot>}</table></div>
+        <p className="text-xs text-slate-500">{t('Unpaid leave = Basic ÷ 26 × days. Rates are loaded from Settings → Payroll Settings. Finalized payslips: Dashboard (staff) or Reports.')}</p></div>
+      <div className="space-y-1">{live.length > 0 && <p className="text-xs text-indigo-700">{t('Live calculation (not saved yet)')}</p>}
+        {sumRows.length ? <PayrollSummary rows={sumRows} title={`${t('Payroll')} ${label}`} status={live.length ? undefined : run?.status} note={t('Totals are exact sums of the employee amounts for {month} (no rounding).', { month: label })} /> : <div className="card text-sm text-slate-500">{t('Calculate to see the summary.')}</div>}</div></div></div>);
+}
+const summarizeCost = (live: any[]) => sumMoney(live, r => (+r.gross || 0) + (+r.epf_er || 0) + (+r.socso_er || 0) + (+r.eis_er || 0) + (+r.hrdf || 0));

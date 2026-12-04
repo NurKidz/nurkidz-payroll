@@ -1,0 +1,7 @@
+Supabase -> SQL Editor. Use a NEW query tab for each file, paste ALL of it, click Run ONCE.
+1_schema.sql                   (payroll tables + security)
+2_fix_permissions.sql          (table permissions for logged-in users)
+3_patch_employees_forms.sql    (employee import columns + Forms storage)
+4_attendance.sql               (attendance tables + automatic hours sync)
+5_test_sync.sql                (self-test: it shows an "error" on purpose; the message is the result)
+Do not run 1_schema.sql or 4_attendance.sql twice.

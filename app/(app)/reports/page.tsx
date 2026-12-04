@@ -1,0 +1,22 @@
+'use client';
+import { useEffect, useState } from 'react'; import * as XLSX from 'xlsx'; import Link from 'next/link';
+import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase'; import { fmt, sumMoney } from '@/lib/util'; import { useT } from '@/lib/i18n';
+import PayrollSummary from '@/components/PayrollSummary';
+export default function Reports() {
+  const { isAdmin, branch, branches } = useApp(); const { t, months } = useT(); const n = new Date(); const [y, setY] = useState(n.getFullYear()), [m, setM] = useState(n.getMonth() + 1); const [rows, setRows] = useState<any[]>([]);
+  useEffect(() => { if (!isAdmin) return; (async () => { const { data } = await supabase.from('payslips').select('*, employees(*), payroll_runs!inner(period_year,period_month,status)').eq('payroll_runs.period_year', y).eq('payroll_runs.period_month', m); setRows((data || []).filter((p: any) => branch === 'all' || p.employees.branch_id === branch)); })(); }, [y, m, branch, isAdmin]);
+  if (!isAdmin) return <p>{t('Admins only.')}</p>;
+  const S = (k: string) => sumMoney(rows, p => p[k]); const name = `${months[m - 1]}_${y}`; const label = `${months[m - 1]} ${y}`;
+  const save = (data: any[], file: string, csv = false) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Sheet1'); XLSX.writeFile(wb, file, csv ? { bookType: 'csv' } : undefined); };
+  // Spreadsheet column names stay in English on purpose (same files for banks / authorities whatever language the screen is in).
+  const summary = () => rows.map(p => ({ 'Employee Name': p.employees.full_name, Position: p.employees.position, Basic: +p.basic, Additions: +p.additions, Deductions: -p.unpaid_leave, Gross: +p.gross, Zakat: +p.zakat, PCB: +p.pcb, 'EPF (EE)': +p.epf_ee, 'SOCSO (EE)': +p.socso_ee, 'EIS (EE)': +p.eis_ee, 'EPF (ER)': +p.epf_er, 'SOCSO (ER)': +p.socso_er, 'EIS (ER)': +p.eis_er, HRDF: +p.hrdf, 'Net Pay': +p.net_pay }));
+  const stat = () => [{ Item: 'EPF Employee', RM: S('epf_ee') }, { Item: 'EPF Employer', RM: S('epf_er') }, { Item: 'SOCSO Employee', RM: S('socso_ee') }, { Item: 'SOCSO Employer', RM: S('socso_er') }, { Item: 'EIS Employee', RM: S('eis_ee') }, { Item: 'EIS Employer', RM: S('eis_er') }, { Item: 'HRDF', RM: S('hrdf') }, { Item: 'PCB', RM: S('pcb') }];
+  return (<div className="space-y-3"><div className="flex gap-2 items-center"><h1 className="text-xl font-semibold mr-auto">{t('Reports')}</h1>
+    <select className="inp w-auto" value={m} onChange={e => setM(+e.target.value)}>{months.map((x, i) => <option key={i} value={i + 1}>{x}</option>)}</select><input className="inp w-24" type="number" value={y} onChange={e => setY(+e.target.value)} /></div>
+    <div className="card flex flex-wrap gap-2"><button className="btn" onClick={() => save(summary(), `Payroll_Summary_${name}.xlsx`)}>{t('Payroll Summary (XLSX)')}</button>
+      <button className="btn2" onClick={() => save(stat(), `Statutory_${name}.csv`, true)}>{t('Statutory Contributions (CSV)')}</button>
+      <button className="btn2" onClick={() => save(rows.map(p => ({ Name: p.employees.full_name, Bank: p.employees.bank_name, 'Account No': p.employees.bank_account_no, 'Account Name': p.employees.bank_account_name, Amount: +p.net_pay, Reference: `Salary ${name}` })), `Bank_Giro_${name}.csv`, true)}>{t('Bank Giro (CSV)')}</button></div>
+    {rows.length > 0 && <div className="max-w-xl"><PayrollSummary rows={rows} title={`${t('Payroll')} ${label}`} status={rows[0]?.payroll_runs?.status} note={t('Totals are exact sums of the employee amounts for {month} (no rounding).', { month: label })} /></div>}
+    <div className="card overflow-x-auto"><b>{t('Branch cost breakdown')}</b><table className="w-full"><thead><tr><th>{t('Branch')}</th><th>{t('Gross')}</th><th>{t('Employer statutory')}</th><th>{t('Total Cost')}</th></tr></thead><tbody>{branches.map((b: any) => { const r = rows.filter(p => p.employees.branch_id === b.id); const g = sumMoney(r, p => p.gross), e = sumMoney(r, p => (+p.epf_er || 0) + (+p.socso_er || 0) + (+p.eis_er || 0) + (+p.hrdf || 0)); return <tr key={b.id}><td>{b.name}</td><td>{fmt(g)}</td><td>{fmt(e)}</td><td>{fmt(g + e)}</td></tr>; })}</tbody></table></div>
+    <div className="card"><b>{t('Payslips')}</b> {rows.map(p => <Link key={p.id} className="block text-sm text-indigo-600 py-0.5" href={`/payslip/${p.id}`}>{p.employees.full_name} — RM {fmt(p.net_pay)} ({t(p.payroll_runs.status)})</Link>)}</div></div>);
+}

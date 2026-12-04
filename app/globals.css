@@ -1,0 +1,4 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+.inp{@apply border rounded px-2 py-1 text-sm w-full}.btn{@apply bg-indigo-600 text-white rounded px-3 py-1.5 text-sm hover:bg-indigo-700 disabled:opacity-50}.btn2{@apply border rounded px-3 py-1.5 text-sm hover:bg-slate-100}.card{@apply bg-white rounded-lg shadow-sm border p-4}
+th{@apply text-left text-xs uppercase text-slate-500 px-2 py-1}td{@apply px-2 py-1 text-sm border-t}
+@media print{.no-print{display:none!important}body{background:#fff}@page{size:A4;margin:12mm}}
