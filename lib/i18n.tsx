@@ -10,7 +10,7 @@ const MS: Record<string, string> = {
   // navigation / shell
   'Payroll': 'Penggajian', 'Dashboard': 'Papan Pemuka', 'Employees': 'Pekerja', 'Forms': 'Borang', 'Reports': 'Laporan', 'Leave & Holiday': 'Cuti & Cuti Umum',
   'Settings': 'Tetapan', 'Company Settings': 'Tetapan Syarikat', 'Payroll Settings': 'Tetapan Penggajian', 'Integrations': 'Integrasi', 'Manage Users': 'Urus Pengguna',
-  'All branches': 'Semua cawangan', 'My Profile': 'Profil Saya', 'Logout': 'Log Keluar', 'Me': 'Saya', 'Toggle settings menu': 'Togol menu tetapan', 'Language': 'Bahasa',
+  'All branches': 'Semua cawangan', 'My Profile': 'Profil Saya', 'Logout': 'Log Keluar', 'Me': 'Saya', 'Toggle settings menu': 'Togol menu tetapan', 'Main menu': 'Menu utama', 'Menu': 'Menu', 'Language': 'Bahasa',
   // login
   'Email': 'E-mel', 'Password': 'Kata laluan', 'Sign in': 'Log masuk',
   'Website is missing NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (Vercel → Settings → Environment Variables), then Redeploy.': 'Laman web tiada NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (Vercel → Settings → Environment Variables), kemudian Redeploy.',
