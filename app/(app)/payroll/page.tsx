@@ -18,6 +18,7 @@ export default function Payroll() {
   const locked = run?.status === 'finalized';
   // Pull hours, overtime and leave from the Attendance website (same Supabase database). Rates come from Settings → Payroll Settings → "attendance".
   async function pullAttendance() {
+    await supabase.rpc('att_payroll_link');   // re-link people added in either system since the last pull (ignored if 7_link_helper.sql is not run yet)
     const { data, error } = await supabase.rpc('att_payroll_pull', { p_year: y, p_month: m });
     if (error) { setMsg('Attendance sync: ' + error.message + (/att_payroll_pull|function/i.test(error.message) ? ' — run supabase/6_phase3.sql in Supabase first.' : '')); return; }
     const S = await loadSettings(company.id); const A = { ...DEFAULT_SETTINGS.attendance!, ...(S.attendance || {}) };
@@ -27,8 +28,9 @@ export default function Payroll() {
       const otPay = hourly * A.otRate * +a.ot_h + hourly * A.restDayOtRate * +(a.ot_rest_h || 0);   // work-day overtime + (optional) rest-day / holiday hours
       next[e.id] = { ...next[e.id], days: +a.unpaid_days ? String(a.unpaid_days) : '', add: otPay > 0 ? otPay.toFixed(2) : '' };
       sum.push({ id: e.id, name: e.full_name, worked: +a.worked_h, brk: +a.break_h, ot: +a.ot_h, rest: +(a.ot_rest_h || 0), days: +a.days_worked, unpaid: +a.unpaid_days, paid: +(a.paid_leave_days || 0), missing: !!a.any_missing, otPay }); });
+    const unl = emps.filter((e: any) => !(data || []).some((a: any) => a.employee_id === e.id)).map((e: any) => e.full_name);
     setInp(next); setRows([]); setAtt(sum);
-    setMsg(`Attendance pulled for ${n} employee(s): unpaid leave days and overtime pay filled in (overtime = basic ÷ ${A.daysPerMonth} ÷ ${A.hoursPerDay} × ${A.otRate}${A.restDayOtRate ? `, rest-day hours × ${A.restDayOtRate}` : ', rest-day hours are shown but not paid automatically'}).` + (miss ? ` ${miss} person(s) have a missing clock-out in this month. Please check in Attendance.` : '') + ' Check the figures, then press Calculate.');
+    setMsg(`Attendance pulled for ${n} employee(s): unpaid leave days and overtime pay filled in (overtime = basic ÷ ${A.daysPerMonth} ÷ ${A.hoursPerDay} × ${A.otRate}${A.restDayOtRate ? `, rest-day hours × ${A.restDayOtRate}` : ', rest-day hours are shown but not paid automatically'}).` + (miss ? ` ${miss} person(s) have a missing clock-out in this month. Please check in Attendance.` : '') + (unl.length ? ` NOT LINKED to Attendance (no hours pulled): ${unl.slice(0, 8).join(', ')}${unl.length > 8 ? ` and ${unl.length - 8} more` : ''}. Give them the same IC number or exact name in both systems.` : '') + ' Check the figures, then press Calculate.');
   }
   async function calculate() {
     if (!emps.length) { setMsg(t('No employees to calculate. Import employees first (Employees → Import).')); return; }
