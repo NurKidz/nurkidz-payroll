@@ -188,6 +188,8 @@ export interface PCBInput {
   remainingMonths: number; // n  – months left AFTER the current month
   spouseNotWorking: boolean;
   children: { under18?: boolean; tertiary?: boolean; oku?: boolean; share?: number }[];
+  ytdSocsoEis?: number;    // employee SOCSO + EIS (+ Lindung 24 Jam) paid before this month; relief grows month by month, capped at RM350
+  disabled?: boolean; spouseDisabled?: boolean;   // DU RM7,000 / SU RM6,000 (SU only when the spouse relief applies)
   otherRelief?: number;    // ΣLP + LP1 (SOCSO/EIS up to RM350, lifestyle, insurance, …)
   ytdZakat?: number; monthZakat?: number; ytdPcbPaid?: number;
 }
@@ -217,7 +219,9 @@ export function calcPCB(i: PCBInput, s = DEFAULT_SETTINGS) {
   const QC = i.children.reduce((a, c) =>
     a + (c.share ?? 1) * (c.oku ? (c.tertiary ? s.pcb.childOkuTertiaryRelief : s.pcb.childOkuRelief)
          : c.tertiary ? s.pcb.childTertiaryRelief : c.under18 ? s.pcb.childRelief : 0), 0);
-  const P = sumYK + y1k1 + y2 - (D + S + QC + (i.otherRelief ?? 0));
+  const DU = i.disabled ? ((s.pcb as any).disabledIndividualRelief ?? 7000) : 0;
+  const SU = i.spouseDisabled && S > 0 ? ((s.pcb as any).disabledSpouseRelief ?? 6000) : 0;
+  const P = sumYK + y1k1 + y2 - (D + S + DU + SU + QC + (i.otherRelief ?? 0));
   const chargeable = Math.max(P, 0);
   const rebate = chargeable <= s.pcb.rebateChargeableLimit ? s.pcb.lowIncomeRebate * (S > 0 ? 2 : 1) : 0;
   const annualTax = Math.max(taxOnChargeable(chargeable, s) - rebate - (i.ytdZakat ?? 0), 0);
@@ -225,7 +229,8 @@ export function calcPCB(i: PCBInput, s = DEFAULT_SETTINGS) {
   const raw = Math.max(remainingTax / (n + 1) - (i.monthZakat ?? 0), 0);
   // LHDN rule: cut the amount to whole sen first (83.4533 -> 83.45), then round UP to the next 5 sen (83.46 -> 83.50, 83.45 stays 83.45)
   const sen = Math.floor(raw * 100 + 1e-6) / 100;
-  return { P: r2(P), annualTax: r2(annualTax), pcb: up5sen(sen) + 0 };
+  const out = up5sen(sen) + 0;
+  return { P: r2(P), annualTax: r2(annualTax), pcb: out < 10 ? 0 : out };   // LHDN: monthly deduction under RM10 is not deducted
 }
 
 /* ---------- Monthly payslip ---------- */
@@ -248,7 +253,10 @@ export function calcMonthlyPayslip(e: EmployeeCalcInput, s = DEFAULT_SETTINGS) {
   const socso = { employee: r2(base.employee + skbbk), employer: base.employer, skbbk };
   const eis = calcEIS(gross, { contributing: e.eisContributing, age: e.age }, s);
   const hrdf = calcHRDF(gross, e.hrdfSubject, s);
-  const { pcb } = calcPCB({ ...e.pcb, currentGross: gross, currentEpf: epf.employee, monthZakat: e.zakat }, s);
+  // SOCSO/EIS relief (RM350 a year): the amount paid so far this year including this month, capped. Matches Payroll Panda month by month.
+  const socsoCap = (s.pcb as any).socsoReliefCap ?? 350;
+  const autoRelief = (s.pcb as any).socsoReliefAuto === false ? 0 : Math.min(socsoCap, (e.pcb.ytdSocsoEis ?? 0) + socso.employee + eis.employee);
+  const { pcb } = calcPCB({ ...e.pcb, otherRelief: (e.pcb.otherRelief ?? 0) + autoRelief, currentGross: gross, currentEpf: epf.employee, monthZakat: e.zakat }, s);
   const totalDeductions = r2(epf.employee + socso.employee + eis.employee + pcb + (e.zakat ?? 0) + (e.otherDeductions ?? 0));
   return {
     gross, unpaidLeave: unpaid, epf, socso, eis, hrdf, pcb, zakat: e.zakat ?? 0, totalDeductions,

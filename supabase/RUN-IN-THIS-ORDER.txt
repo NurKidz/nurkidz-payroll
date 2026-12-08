@@ -9,3 +9,5 @@ Do not run 1_schema.sql or 4_attendance.sql twice.
 PHASE 3 (new): after the five files above are already done, run ONE more file:
 6_phase3.sql                   (Tax no., extra details, attendance sync v2, leave list)
 It is safe to run twice and does not delete data. The last query shows 5 rows that must all say "ok".
+
+9_pcb_history.sql               (NEW: opening balances, salary history, extra tax relief. Run it BEFORE using the new zip. Safe to run twice.)

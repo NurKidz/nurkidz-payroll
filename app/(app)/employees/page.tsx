@@ -10,7 +10,7 @@ export default function Employees() {
   const { isAdmin, branch, branches, company } = useApp(); const { t } = useT();
   const [list, setList] = useState<any[]>([]), [view, setView] = useState<'active' | 'archived' | 'all'>('active'), [q, setQ] = useState(''), [limit, setLimit] = useState(100);
   const [prev, setPrev] = useState<any | null>(null), [msg, setMsg] = useState<{ t: string; bad?: boolean } | null>(null), [busy, setBusy] = useState(''), [sel, setSel] = useState<Set<string>>(new Set());
-  const [ed, setEd] = useState<any | null>(null), [arc, setArc] = useState<{ ids: string[]; date: string; reason: string } | null>(null);
+  const [hist, setHist] = useState<{ d: string; b: string }[]>([]), [histOk, setHistOk] = useState(false), [ed, setEd] = useState<any | null>(null), [arc, setArc] = useState<{ ids: string[]; date: string; reason: string } | null>(null);
   const say = (t: string, bad = false) => setMsg({ t, bad });
   const load = async () => {
     // Supabase returns at most 1000 rows per request, so page through.
@@ -18,6 +18,11 @@ export default function Employees() {
     setList(all); setSel(new Set());
   };
   useEffect(() => { if (isAdmin) load(); }, [branch, isAdmin]);
+  // Salary history of the employee being edited (if the table does not exist yet, the block is hidden and nothing breaks)
+  useEffect(() => { setHist([]); setHistOk(false); const id = ed?.id; if (!id) return; (async () => {
+    const { data, error } = await supabase.from('salary_history').select('effective_from,basic').eq('employee_id', id).order('effective_from');
+    if (error) return; setHistOk(true); setHist((data || []).map((x: any) => ({ d: String(x.effective_from).slice(0, 10), b: String(+x.basic) })));
+  })(); }, [ed?.id]);
   const nActive = list.filter(e => !e.last_day).length, nArch = list.length - nActive;
   const shown = useMemo(() => { const s = q.trim().toLowerCase(); return list.filter(e => (view === 'all' || (view === 'active') === !e.last_day) && (!s || [e.full_name, e.id_number, e.employee_code, e.position, e.email].some((x: any) => String(x || '').toLowerCase().includes(s)))); }, [list, view, q]);
   if (!isAdmin) return <p>{t('Admins only.')}</p>;
@@ -45,7 +50,8 @@ export default function Employees() {
   async function commit() {
     if (!prev) return; setBusy(t('Importing…')); let done = 0;
     for (const part of chunk(prev.records, 50)) {
-      const { error } = await supabase.from('employees').upsert(part, { onConflict: 'company_id,import_key' });
+      const safe = part.map((r: any) => { if (r.tax_relief_other) return r; const { tax_relief_other, ...rest } = r; return rest; });   // an empty relief is not sent, so re-importing never erases it and a missing column cannot break the import
+      const { error } = await supabase.from('employees').upsert(safe, { onConflict: 'company_id,import_key' });
       if (error) { setBusy(''); say(`Stopped after ${done} of ${prev.records.length}: ${error.message}` + (/import_key|column/i.test(error.message) ? ' — run supabase/patch3_employees_forms.sql in Supabase first.' : ''), true); await load(); return; }
       done += part.length; setBusy(`${t('Importing…')} ${done}/${prev.records.length}`);
     }
@@ -78,9 +84,27 @@ export default function Employees() {
     const e = { ...ed }; if (!String(e.full_name || '').trim()) { say(t('Full name is required.'), true); return; }
     const row: any = {}; for (const f of FIELDS) { let v = e[f.key]; if (f.type === 'num') v = +v || 0; else if (f.type === 'pct') v = (+v || 0) / 100; else if (f.type === 'date') v = v || null; else if (f.type === 'bool') v = !!v; else if (f.type === 'branch') v = v || null; else v = (typeof v === 'string' ? v.trim() : v) || null; row[f.key] = v; }
     row.employee_code = (e.employee_code || '').trim(); row.children = e.children || []; row.custom = e.custom && typeof e.custom === 'object' ? e.custom : {}; row.full_name = row.full_name.replace(/\s+/g, ' ');
-    setBusy(t('Saving…')); const { error } = e.id ? await supabase.from('employees').update(row).eq('id', e.id)
-      : await supabase.from('employees').insert({ ...row, company_id: company.id, import_key: 'manual|' + (crypto as any).randomUUID() });
-    setBusy(''); if (error) { say(error.message, true); return; } setEd(null); say(t('Saved.')); await load();
+    setBusy(t('Saving…'));
+    const doSave = () => e.id ? supabase.from('employees').update(row).eq('id', e.id) : supabase.from('employees').insert({ ...row, company_id: company.id, import_key: 'manual|' + (crypto as any).randomUUID() }).select('id').single();
+    let res: any = await doSave(), skipped = false;
+    if (res.error && /tax_relief_other/.test(res.error.message)) { delete row.tax_relief_other; res = await doSave(); if (!res.error) { skipped = true; say('Saved, but "Other Tax Relief for PCB" was not stored: run supabase/9_pcb_history.sql in Supabase first.', true); } }   // new column not created yet: still save the rest
+    if (res.error) { setBusy(''); say(res.error.message, true); return; }
+    // Salary history: rows typed in the block are saved; if the basic salary was changed and no row carries the new amount, a row is added from the 1st of this month
+    const empId = e.id || res.data?.id;
+    if (histOk && empId) {
+      const old = list.find((x: any) => x.id === e.id); const newBasic = +row.basic_salary || 0;
+      let rows = hist.filter(h => h.d && h.b !== '' && !isNaN(+h.b)).map(h => ({ d: h.d, b: +h.b })).sort((a, b) => a.d.localeCompare(b.d));
+      const changedBasic = !!old && (+old.basic_salary || 0) !== newBasic;
+      if (changedBasic) {
+        if (!rows.length) rows.push({ d: '2000-01-01', b: +old.basic_salary || 0 });
+        if (rows[rows.length - 1].b !== newBasic) { const first = today().slice(0, 8) + '01'; rows = rows.filter(r => r.d !== first); rows.push({ d: first, b: newBasic }); }
+      }
+      if (rows.length || hist.length) {
+        const del = await supabase.from('salary_history').delete().eq('employee_id', empId);
+        if (!del.error && rows.length) await supabase.from('salary_history').insert(rows.map(r => ({ company_id: company.id, employee_id: empId, effective_from: r.d, basic: r.b })));
+      }
+    }
+    setBusy(''); setEd(null); if (!skipped) say(t('Saved.')); await load();
   }
   const exportXlsx = () => { const ws = XLSX.utils.json_to_sheet(exportRows(shown, branches).map((r: any, i: number) => ({ ...r, ...Object.fromEntries(Object.entries(shown[i]?.custom || {}).map(([k, v]) => ['* ' + k, v])) }))); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Employees'); XLSX.writeFile(wb, `Employee_Master_List_${view}.xlsx`); };
   const ids = [...sel];
@@ -120,6 +144,12 @@ export default function Employees() {
           : f.type === 'branch' ? <select className="inp" value={ed.branch_id || ''} onChange={x => setEd({ ...ed, branch_id: x.target.value })}><option value="">—</option>{branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
           : f.options ? <select className="inp" value={ed[f.key] || ''} onChange={x => setEd({ ...ed, [f.key]: x.target.value })}><option value="">—</option>{[...new Set([...(f.options), ...(ed[f.key] ? [ed[f.key]] : [])])].map(o => <option key={o} value={o}>{t(o)}</option>)}</select>
           : <input className="inp" type={f.type === 'date' ? 'date' : f.type === 'num' || f.type === 'pct' ? 'number' : 'text'} step="any" value={ed[f.key] ?? ''} onChange={x => setEd({ ...ed, [f.key]: x.target.value })} />}</label>)}</div></div>)}
+      {histOk && <div className="mb-3 border rounded p-2"><div className="text-xs font-semibold uppercase text-slate-500 mb-1">{t('Salary history')}</div>
+        <p className="text-xs text-slate-500 mb-1">{t('Payroll uses the salary of the latest row dated on or before the pay month. If you change the basic salary above, a row is added from the 1st of this month automatically; change its date here to back-date a raise (for example 01/04/2026).')}</p>
+        {hist.map((h, i) => <div key={i} className="flex flex-wrap gap-2 mb-1 items-end"><label className="text-xs">{t('Effective from')}<input type="date" className="inp" value={h.d} onChange={x => setHist(hist.map((r, j) => j === i ? { ...r, d: x.target.value } : r))} /></label>
+          <label className="text-xs">{t('Salary/Wage Amount (RM)')}<input type="number" step="any" className="inp w-32" value={h.b} onChange={x => setHist(hist.map((r, j) => j === i ? { ...r, b: x.target.value } : r))} /></label>
+          <button className="btn2" onClick={() => setHist(hist.filter((_, j) => j !== i))}>{t('Remove')}</button></div>)}
+        <button className="btn2" onClick={() => setHist([...hist, { d: today(), b: String(ed.basic_salary ?? '') }])}>{t('+ Add salary row')}</button></div>}
       <div className="mb-3 border rounded p-2"><CustomDetails value={ed.custom} onChange={c => setEd({ ...ed, custom: c })} title={t('Extra details (add your own, e.g. Husband name)')} /></div>
       <div className="mb-3"><div className="text-xs font-semibold uppercase text-slate-500 mb-1">{t('Dependent children (PCB relief)')}</div>
         {(ed.children || []).map((c: any, i: number) => { const up = (k: string, v: any) => setEd({ ...ed, children: ed.children.map((x: any, j: number) => j === i ? { ...x, [k]: v } : x) });
