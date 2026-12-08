@@ -14,7 +14,9 @@ export interface PayrollSettings {
   hrdfRate: number;
   unpaidLeaveDivisor: number; // default 26
   /** Overtime from the Attendance website: hourly rate = basic ÷ daysPerMonth ÷ hoursPerDay. restDayOtRate 0 = rest-day / holiday hours are NOT paid automatically. */
-  attendance?: { daysPerMonth: number; hoursPerDay: number; otRate: number; restDayOtRate: number };
+  attendance?: { daysPerMonth: number; hoursPerDay: number; otRate: number; restDayOtRate: number;
+    /** false = overtime is NOT added to pay (hours are still shown). Set true when overtime is allowed again. */ otEnabled?: boolean;
+    /** Employees whose Position contains this word are paid per day: basic ÷ internDivisor per day, deducted only for leave/MC and absent working days. */ internKeyword?: string; internDivisor?: number };
   pcb: { individualRelief: number; spouseRelief: number; childRelief: number; childTertiaryRelief: number;
          childOkuRelief: number; childOkuTertiaryRelief: number; epfReliefCap: number;
          lowIncomeRebate: number; rebateChargeableLimit: number;
@@ -28,7 +30,7 @@ export const DEFAULT_SETTINGS: PayrollSettings = {
   eis: { wageCap: 6000, employeeRate: 0.002, employerRate: 0.002 },
   hrdfRate: 0.01,
   unpaidLeaveDivisor: 26,
-  attendance: { daysPerMonth: 26, hoursPerDay: 8, otRate: 1.5, restDayOtRate: 0 },
+  attendance: { daysPerMonth: 26, hoursPerDay: 8, otRate: 1.5, restDayOtRate: 0, otEnabled: false, internKeyword: 'intern', internDivisor: 30 },
   pcb: { individualRelief: 9000, spouseRelief: 4000, childRelief: 2000, childTertiaryRelief: 8000,
          childOkuRelief: 6000, childOkuTertiaryRelief: 14000, epfReliefCap: 4000,
          lowIncomeRebate: 400, rebateChargeableLimit: 35000,
@@ -43,8 +45,8 @@ const EPS = 1e-9;
 /** Round UP to the next 5 sen (PERKESO convention), tolerant of float noise. */
 const up5sen = (n: number) => (Math.round((Math.ceil(n * 20 - EPS) / 20) * 100) / 100) || 0;
 
-export const unpaidLeaveDeduction = (basic: number, days: number, s = DEFAULT_SETTINGS) =>
-  r2((basic / s.unpaidLeaveDivisor) * days);
+export const unpaidLeaveDeduction = (basic: number, days: number, s = DEFAULT_SETTINGS, divisor?: number) =>
+  r2((basic / (divisor || s.unpaidLeaveDivisor)) * days);
 
 /* ---------- EPF ---------- */
 /** Upper limit of the KWSP Third-Schedule wage bracket (RM20 steps to 5k, RM100 above). */
@@ -79,15 +81,93 @@ function insuredWage(wage: number, cap: number, width: number) {
   return Math.ceil(w / width - EPS) * width - width / 2;
 }
 
+/** PERKESO official monthly contribution table (First Category employee/employer and Second Category employer), wage ceiling RM6,000. Used automatically while the SOCSO rates in Settings are the standard ones. */
+const OFFICIAL_SOCSO = [
+  { upTo: 30, employeeCat1: 0.10, employerCat1: 0.40, employerCat2: 0.30 },
+  { upTo: 50, employeeCat1: 0.20, employerCat1: 0.70, employerCat2: 0.50 },
+  { upTo: 70, employeeCat1: 0.30, employerCat1: 1.10, employerCat2: 0.80 },
+  { upTo: 100, employeeCat1: 0.40, employerCat1: 1.50, employerCat2: 1.10 },
+  { upTo: 140, employeeCat1: 0.60, employerCat1: 2.10, employerCat2: 1.50 },
+  { upTo: 200, employeeCat1: 0.85, employerCat1: 2.95, employerCat2: 2.10 },
+  { upTo: 300, employeeCat1: 1.25, employerCat1: 4.35, employerCat2: 3.10 },
+  { upTo: 400, employeeCat1: 1.75, employerCat1: 6.15, employerCat2: 4.40 },
+  { upTo: 500, employeeCat1: 2.25, employerCat1: 7.85, employerCat2: 5.60 },
+  { upTo: 600, employeeCat1: 2.75, employerCat1: 9.65, employerCat2: 6.90 },
+  { upTo: 700, employeeCat1: 3.25, employerCat1: 11.35, employerCat2: 8.10 },
+  { upTo: 800, employeeCat1: 3.75, employerCat1: 13.15, employerCat2: 9.40 },
+  { upTo: 900, employeeCat1: 4.25, employerCat1: 14.85, employerCat2: 10.60 },
+  { upTo: 1000, employeeCat1: 4.75, employerCat1: 16.65, employerCat2: 11.90 },
+  { upTo: 1100, employeeCat1: 5.25, employerCat1: 18.35, employerCat2: 13.10 },
+  { upTo: 1200, employeeCat1: 5.75, employerCat1: 20.15, employerCat2: 14.40 },
+  { upTo: 1300, employeeCat1: 6.25, employerCat1: 21.85, employerCat2: 15.60 },
+  { upTo: 1400, employeeCat1: 6.75, employerCat1: 23.65, employerCat2: 16.90 },
+  { upTo: 1500, employeeCat1: 7.25, employerCat1: 25.35, employerCat2: 18.10 },
+  { upTo: 1600, employeeCat1: 7.75, employerCat1: 27.15, employerCat2: 19.40 },
+  { upTo: 1700, employeeCat1: 8.25, employerCat1: 28.85, employerCat2: 20.60 },
+  { upTo: 1800, employeeCat1: 8.75, employerCat1: 30.65, employerCat2: 21.90 },
+  { upTo: 1900, employeeCat1: 9.25, employerCat1: 32.35, employerCat2: 23.10 },
+  { upTo: 2000, employeeCat1: 9.75, employerCat1: 34.15, employerCat2: 24.40 },
+  { upTo: 2100, employeeCat1: 10.25, employerCat1: 35.85, employerCat2: 25.60 },
+  { upTo: 2200, employeeCat1: 10.75, employerCat1: 37.65, employerCat2: 26.90 },
+  { upTo: 2300, employeeCat1: 11.25, employerCat1: 39.35, employerCat2: 28.10 },
+  { upTo: 2400, employeeCat1: 11.75, employerCat1: 41.15, employerCat2: 29.40 },
+  { upTo: 2500, employeeCat1: 12.25, employerCat1: 42.85, employerCat2: 30.60 },
+  { upTo: 2600, employeeCat1: 12.75, employerCat1: 44.65, employerCat2: 31.90 },
+  { upTo: 2700, employeeCat1: 13.25, employerCat1: 46.35, employerCat2: 33.10 },
+  { upTo: 2800, employeeCat1: 13.75, employerCat1: 48.15, employerCat2: 34.40 },
+  { upTo: 2900, employeeCat1: 14.25, employerCat1: 49.85, employerCat2: 35.60 },
+  { upTo: 3000, employeeCat1: 14.75, employerCat1: 51.65, employerCat2: 36.90 },
+  { upTo: 3100, employeeCat1: 15.25, employerCat1: 53.35, employerCat2: 38.10 },
+  { upTo: 3200, employeeCat1: 15.75, employerCat1: 55.15, employerCat2: 39.40 },
+  { upTo: 3300, employeeCat1: 16.25, employerCat1: 56.85, employerCat2: 40.60 },
+  { upTo: 3400, employeeCat1: 16.75, employerCat1: 58.65, employerCat2: 41.90 },
+  { upTo: 3500, employeeCat1: 17.25, employerCat1: 60.35, employerCat2: 43.10 },
+  { upTo: 3600, employeeCat1: 17.75, employerCat1: 62.15, employerCat2: 44.40 },
+  { upTo: 3700, employeeCat1: 18.25, employerCat1: 63.85, employerCat2: 45.60 },
+  { upTo: 3800, employeeCat1: 18.75, employerCat1: 65.65, employerCat2: 46.90 },
+  { upTo: 3900, employeeCat1: 19.25, employerCat1: 67.35, employerCat2: 48.10 },
+  { upTo: 4000, employeeCat1: 19.75, employerCat1: 69.15, employerCat2: 49.40 },
+  { upTo: 4100, employeeCat1: 20.25, employerCat1: 70.85, employerCat2: 50.60 },
+  { upTo: 4200, employeeCat1: 20.75, employerCat1: 72.65, employerCat2: 51.90 },
+  { upTo: 4300, employeeCat1: 21.25, employerCat1: 74.35, employerCat2: 53.10 },
+  { upTo: 4400, employeeCat1: 21.75, employerCat1: 76.15, employerCat2: 54.40 },
+  { upTo: 4500, employeeCat1: 22.25, employerCat1: 77.85, employerCat2: 55.60 },
+  { upTo: 4600, employeeCat1: 22.75, employerCat1: 79.65, employerCat2: 56.90 },
+  { upTo: 4700, employeeCat1: 23.25, employerCat1: 81.35, employerCat2: 58.10 },
+  { upTo: 4800, employeeCat1: 23.75, employerCat1: 83.15, employerCat2: 59.40 },
+  { upTo: 4900, employeeCat1: 24.25, employerCat1: 84.85, employerCat2: 60.60 },
+  { upTo: 5000, employeeCat1: 24.75, employerCat1: 86.65, employerCat2: 61.90 },
+  { upTo: 5100, employeeCat1: 25.25, employerCat1: 88.35, employerCat2: 63.10 },
+  { upTo: 5200, employeeCat1: 25.75, employerCat1: 90.15, employerCat2: 64.40 },
+  { upTo: 5300, employeeCat1: 26.25, employerCat1: 91.85, employerCat2: 65.60 },
+  { upTo: 5400, employeeCat1: 26.75, employerCat1: 93.65, employerCat2: 66.90 },
+  { upTo: 5500, employeeCat1: 27.25, employerCat1: 95.35, employerCat2: 68.10 },
+  { upTo: 5600, employeeCat1: 27.75, employerCat1: 97.15, employerCat2: 69.40 },
+  { upTo: 5700, employeeCat1: 28.25, employerCat1: 98.85, employerCat2: 70.60 },
+  { upTo: 5800, employeeCat1: 28.75, employerCat1: 100.65, employerCat2: 71.90 },
+  { upTo: 5900, employeeCat1: 29.25, employerCat1: 102.35, employerCat2: 73.10 },
+  { upTo: 6000, employeeCat1: 29.75, employerCat1: 104.15, employerCat2: 74.40 },
+];
+
 export type SocsoCategory = 'CAT1' | 'CAT2' | 'NONE';
 export function calcSOCSO(wage: number, cat: SocsoCategory, s = DEFAULT_SETTINGS) {
   if (cat === 'NONE' || wage <= 0) return { employee: 0, employer: 0 };
-  const row = s.socso.table?.find(b => Math.min(wage, s.socso.wageCap) <= b.upTo);
+  const std = s.socso.wageCap === 6000 && s.socso.employeeRate === 0.005 && s.socso.employerRateCat1 === 0.0175 && s.socso.employerRateCat2 === 0.0125;
+  const row = (s.socso.table ?? (std ? OFFICIAL_SOCSO : undefined))?.find(b => Math.min(wage, s.socso.wageCap) <= b.upTo);
   if (row) return cat === 'CAT1' ? { employee: row.employeeCat1, employer: row.employerCat1 } : { employee: 0, employer: row.employerCat2 };
   const iw = insuredWage(wage, s.socso.wageCap, s.socso.bandWidth);
   return cat === 'CAT1'
     ? { employee: up5sen(iw * s.socso.employeeRate), employer: up5sen(iw * s.socso.employerRateCat1) }
     : { employee: 0, employer: up5sen(iw * s.socso.employerRateCat2) };
+}
+/** Lindung 24 Jam (SKBBK): 0.75% of the band middle, paid by the employee only (RM6,000 ceiling). Rounded to the nearest 5 sen; an exact tie goes to the amount ending in 5 (matches PERKESO: 2,500 -> 18.35, 3,000 -> 22.15, 6,000 -> 44.65). */
+export function calcSKBBK(wage: number, on: boolean, s = DEFAULT_SETTINGS) {
+  if (!on || wage <= 0) return 0;
+  const iw = insuredWage(wage, s.socso.wageCap, s.socso.bandWidth);
+  const x = iw * ((s.socso as any).skbbkRate ?? 0.0075) * 20;
+  let k = Math.round(x);
+  if (Math.abs(x - Math.floor(x) - 0.5) < 1e-6) k = Math.floor(x) % 2 === 1 ? Math.floor(x) : Math.floor(x) + 1;
+  return Math.round(k * 5) / 100;
 }
 export function calcEIS(wage: number, opts: { contributing: boolean; age: number }, s = DEFAULT_SETTINGS) {
   if (!opts.contributing || opts.age >= 60 || wage <= 0) return { employee: 0, employer: 0 };
@@ -143,24 +223,29 @@ export function calcPCB(i: PCBInput, s = DEFAULT_SETTINGS) {
   const annualTax = Math.max(taxOnChargeable(chargeable, s) - rebate - (i.ytdZakat ?? 0), 0);
   const remainingTax = Math.max(annualTax - (i.ytdPcbPaid ?? 0), 0);
   const raw = Math.max(remainingTax / (n + 1) - (i.monthZakat ?? 0), 0);
-  return { P: r2(P), annualTax: r2(annualTax), pcb: up5sen(raw) + 0 }; // LHDN rounds PCB to nearest 5 sen
+  // LHDN rule: cut the amount to whole sen first (83.4533 -> 83.45), then round UP to the next 5 sen (83.46 -> 83.50, 83.45 stays 83.45)
+  const sen = Math.floor(raw * 100 + 1e-6) / 100;
+  return { P: r2(P), annualTax: r2(annualTax), pcb: up5sen(sen) + 0 };
 }
 
 /* ---------- Monthly payslip ---------- */
 export interface EmployeeCalcInput {
-  basic: number; additions?: number; unpaidLeaveDays?: number; otherDeductions?: number;
+  basic: number; additions?: number; unpaidLeaveDays?: number; unpaidDivisor?: number; otherDeductions?: number;
   age: number; epfContributing?: boolean; epfEmployeeRate?: number;
   voluntaryEmployeeRate?: number; voluntaryEmployerRate?: number;
-  socso: SocsoCategory; eisContributing: boolean; hrdfSubject: boolean;
+  socso: SocsoCategory; skbbk?: boolean; eisContributing: boolean; hrdfSubject: boolean;
   pcb: Omit<PCBInput, 'currentGross' | 'currentEpf' | 'monthZakat'>; zakat?: number;
 }
 
 export function calcMonthlyPayslip(e: EmployeeCalcInput, s = DEFAULT_SETTINGS) {
-  const unpaid = unpaidLeaveDeduction(e.basic, e.unpaidLeaveDays ?? 0, s);
+  const unpaid = unpaidLeaveDeduction(e.basic, e.unpaidLeaveDays ?? 0, s, e.unpaidDivisor);
   const gross = r2(e.basic + (e.additions ?? 0) - unpaid);
   const epf = calcEPF(gross, { age: e.age, employeeRate: e.epfEmployeeRate, voluntaryEmployeeRate: e.voluntaryEmployeeRate,
     voluntaryEmployerRate: e.voluntaryEmployerRate, contributing: e.epfContributing }, s);
-  const socso = calcSOCSO(gross, e.socso, s);
+  // SOCSO category is exactly what is set on the employee record. Lindung 24 Jam (SKBBK) is employee-paid and added to the employee SOCSO amount.
+  const base = calcSOCSO(gross, e.socso, s);
+  const skbbk = calcSKBBK(gross, !!e.skbbk, s);
+  const socso = { employee: r2(base.employee + skbbk), employer: base.employer, skbbk };
   const eis = calcEIS(gross, { contributing: e.eisContributing, age: e.age }, s);
   const hrdf = calcHRDF(gross, e.hrdfSubject, s);
   const { pcb } = calcPCB({ ...e.pcb, currentGross: gross, currentEpf: epf.employee, monthZakat: e.zakat }, s);

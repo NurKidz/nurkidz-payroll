@@ -20,7 +20,7 @@ export const FIELDS: Field[] = [
   F('Statutory', 'epf_contributing', 'Contributing to EPF?', 'bool'), F('Statutory', 'epf_before_1998', 'EPF Member Before August 1998?', 'bool'), F('Statutory', 'epf_employee_rate', 'Employee EPF Rate', 'pct'),
   F('Statutory', 'epf_vol_employee_rate', 'Voluntary Employee EPF Rate', 'pct'), F('Statutory', 'epf_vol_employer_rate', 'Voluntary Employer EPF Rate', 'pct'), F('Statutory', 'epf_no', 'EPF Number'),
   F('Statutory', 'pcb_borne_by_employer', 'PCB Borne by Employer?', 'bool'), F('Statutory', 'pcb_no', 'PCB Number'),
-  F('Statutory', 'socso_category', 'SOCSO Contribution', 'text', ['CAT1', 'CAT2', 'NONE']), F('Statutory', 'ssfw_no', 'SSFW Number'), F('Statutory', 'non_employment_injury', 'Non-Employment Injury Scheme?', 'bool'),
+  F('Statutory', 'socso_category', 'SOCSO Contribution', 'text', ['CAT1', 'CAT2', 'NONE']), F('Statutory', 'ssfw_no', 'SSFW Number'), F('Statutory', 'non_employment_injury', 'Lindung 24 Jam (SKBBK) - employee pays?', 'bool'),
   F('Statutory', 'eis_contributing', 'Contributing to EIS?', 'bool'),
   F('Group', 'department', 'Department'), F('Group', 'branch_id', 'Location', 'branch'), F('Group', 'schedule', 'Schedule'), F('Group', 'payroll_policy', 'Payroll Policy'), F('Group', 'payroll_cycle', 'Payroll Cycle'),
   F('Archive', 'last_day', 'Last Day', 'date'), F('Archive', 'leave_reason', 'Reason', 'text', ['Resigned', 'Terminated', 'Redundant', 'Other']), F('Archive', 'reported_to_lhdn', 'Reported To LHDN?', 'bool'),
