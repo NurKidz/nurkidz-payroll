@@ -49,6 +49,17 @@ export default function Employees() {
   }
   async function commit() {
     if (!prev) return; setBusy(t('Importing…')); let done = 0;
+    // Salary history: when an import changes the basic salary of an existing person, record it (old salary kept for earlier months, new salary from the 1st of this month)
+    try {
+      const byKey = new Map(list.map((x: any) => [x.import_key, x])); const adds: any[] = [];
+      const ch = prev.records.map((r: any) => ({ r, o: byKey.get(r.import_key) })).filter((x: any) => x.o && (+x.o.basic_salary || 0) !== (+x.r.basic_salary || 0));
+      if (ch.length) {
+        const { data: ex, error: he } = await supabase.from('salary_history').select('employee_id').in('employee_id', ch.map((x: any) => x.o.id));
+        if (!he) { const has = new Set((ex || []).map((x: any) => x.employee_id)); const first = today().slice(0, 8) + '01';
+          ch.forEach((x: any) => { if (!has.has(x.o.id)) adds.push({ company_id: company.id, employee_id: x.o.id, effective_from: '2000-01-01', basic: +x.o.basic_salary || 0 }); adds.push({ company_id: company.id, employee_id: x.o.id, effective_from: first, basic: +x.r.basic_salary || 0 }); });
+          await supabase.from('salary_history').upsert(adds, { onConflict: 'employee_id,effective_from' }); }
+      }
+    } catch { /* salary_history table not created yet: import continues as before */ }
     for (const part of chunk(prev.records, 50)) {
       const safe = part.map((r: any) => { if (r.tax_relief_other) return r; const { tax_relief_other, ...rest } = r; return rest; });   // an empty relief is not sent, so re-importing never erases it and a missing column cannot break the import
       const { error } = await supabase.from('employees').upsert(safe, { onConflict: 'company_id,import_key' });

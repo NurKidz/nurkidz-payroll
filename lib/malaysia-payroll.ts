@@ -238,6 +238,7 @@ export interface EmployeeCalcInput {
   basic: number; additions?: number; unpaidLeaveDays?: number; unpaidDivisor?: number; otherDeductions?: number;
   age: number; epfContributing?: boolean; epfEmployeeRate?: number;
   voluntaryEmployeeRate?: number; voluntaryEmployerRate?: number;
+  period?: { year: number; month: number };   // pay month; Lindung 24 Jam is charged only from its start month
   socso: SocsoCategory; skbbk?: boolean; eisContributing: boolean; hrdfSubject: boolean;
   pcb: Omit<PCBInput, 'currentGross' | 'currentEpf' | 'monthZakat'>; zakat?: number;
 }
@@ -249,7 +250,10 @@ export function calcMonthlyPayslip(e: EmployeeCalcInput, s = DEFAULT_SETTINGS) {
     voluntaryEmployerRate: e.voluntaryEmployerRate, contributing: e.epfContributing }, s);
   // SOCSO category is exactly what is set on the employee record. Lindung 24 Jam (SKBBK) is employee-paid and added to the employee SOCSO amount.
   const base = calcSOCSO(gross, e.socso, s);
-  const skbbk = calcSKBBK(gross, !!e.skbbk, s);
+  // Lindung 24 Jam started on 1 June 2026 (Settings: socso.skbbkFrom = 'YYYY-MM'); earlier months have no Lindung amount
+  const from = String((s.socso as any).skbbkFrom ?? '2026-06').split('-').map(Number);
+  const started = !e.period || e.period.year * 12 + e.period.month >= from[0] * 12 + (from[1] || 1);
+  const skbbk = calcSKBBK(gross, !!e.skbbk && started, s);
   const socso = { employee: r2(base.employee + skbbk), employer: base.employer, skbbk };
   const eis = calcEIS(gross, { contributing: e.eisContributing, age: e.age }, s);
   const hrdf = calcHRDF(gross, e.hrdfSubject, s);
