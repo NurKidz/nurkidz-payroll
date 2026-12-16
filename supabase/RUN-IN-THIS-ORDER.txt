@@ -11,3 +11,7 @@ PHASE 3 (new): after the five files above are already done, run ONE more file:
 It is safe to run twice and does not delete data. The last query shows 5 rows that must all say "ok".
 
 9_pcb_history.sql               (NEW: opening balances, salary history, extra tax relief. Run it BEFORE using the new zip. Safe to run twice.)
+
+11_departments.sql             (NEW: departments for the Staff Portal. Run once. Safe to run twice. Creates only new tables.)
+
+REPORTS UPDATE (16 Dec 2026): no SQL needed. The package.json now also lists pdf-lib and jszip; Vercel installs them by itself when it deploys.
