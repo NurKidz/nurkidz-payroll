@@ -26,6 +26,10 @@ const MS: Record<string, string> = {
   'Total Gross': 'Jumlah Kasar', 'Total Net': 'Jumlah Bersih', 'Employer Statutory Cost': 'Kos Berkanun Majikan', 'Active Headcount': 'Bilangan Pekerja Aktif',
   '{label} (selected month)': '{label} (bulan dipilih)', 'Monthly gross trend': 'Trend gaji kasar bulanan', 'Run payroll to see trends.': 'Jalankan gaji untuk melihat trend.',
   'Click a month to see its payroll summary.': 'Klik satu bulan untuk melihat ringkasan gajinya.',
+  // editable basic
+  'Basic must be a number of 0 or more.': 'Gaji pokok mesti nombor 0 atau lebih.', 'days': 'hari', 'use': 'guna',
+  'Basic can be edited here after Calculate and before Finalize (for example when someone leaves part-way through the month). Clear the box to go back to {basic}.': 'Gaji pokok boleh diubah di sini selepas Kira dan sebelum Muktamad (contohnya apabila seseorang berhenti pada pertengahan bulan). Kosongkan kotak untuk kembali kepada {basic}.',
+  'Someone leaving or joining part-way through the month: after Calculate, change the Basic box to the amount for the days worked (the suggestion under the box uses calendar days). EPF, SOCSO, EIS, PCB and net pay are calculated again from it. Do not also fill Unpaid days for the same days. The employee record and Salary history are not changed.': 'Pekerja yang berhenti atau mula bekerja pada pertengahan bulan: selepas Kira, tukar kotak Gaji pokok kepada jumlah untuk hari bekerja (cadangan di bawah kotak menggunakan hari kalendar). KWSP, PERKESO, SIP, PCB dan gaji bersih dikira semula daripadanya. Jangan isi Hari tanpa gaji untuk hari yang sama. Rekod pekerja dan Sejarah gaji tidak diubah.',
   // reports downloads
   'Download files to make payments': 'Muat turun fail untuk membuat pembayaran', 'Bank Payment': 'Pembayaran Bank', 'Manual Payment': 'Pembayaran Manual', 'Payroll Files': 'Fail Gaji', 'Individual Payments': 'Pembayaran Individu',
   'BANK PAYMENT FILES': 'FAIL PEMBAYARAN BANK', 'MANUAL PAYMENT FILES': 'FAIL PEMBAYARAN MANUAL', 'PAYROLL FILES': 'FAIL GAJI',

@@ -10,7 +10,7 @@ export default function Payroll() {
   useEffect(() => { if (!isAdmin) return; (async () => {
     let q = supabase.from('employees').select('*').order('full_name'); if (branch !== 'all') q = q.eq('branch_id', branch);
     const { data } = await q; const start = new Date(y, m - 1, 1); const end = new Date(y, m, 0); setEmps((data || []).filter((e: any) => (!e.last_day || new Date(e.last_day) >= start) && (!e.start_date || new Date(e.start_date) <= end)));
-    const { data: r } = await supabase.from('payroll_runs').select('*').eq('period_year', y).eq('period_month', m).is('branch_id', null).maybeSingle(); setRun(r); setRows([]); setMsg(''); setAtt([]);
+    const { data: r } = await supabase.from('payroll_runs').select('*').eq('period_year', y).eq('period_month', m).is('branch_id', null).maybeSingle(); setRun(r); setRows([]); setMsg(''); setAtt([]); setInp((p: any) => Object.fromEntries(Object.entries(p).map(([k, v]: any) => { const { basic, ...rest } = v || {}; return [k, rest]; })));   // a typed Basic belongs to one month only
     const { data: ob } = await supabase.from('payroll_opening').select('*').eq('period_year', y); const o: any = {}; (ob || []).forEach((x: any) => { o[x.employee_id] = { g: String(+x.gross || ''), k: String(+x.epf || ''), p: String(+x.pcb || ''), z: String(+x.zakat || ''), s: String(+x.socso || ''), i: String(+x.eis || '') }; }); setOp(o);
     // Saved payslips of this month (so the summary shows even before pressing Calculate)
     if (r) { const { data: ps } = await supabase.from('payslips').select('*, employees(branch_id)').eq('run_id', r.id); setSaved((ps || []).filter((p: any) => branch === 'all' || p.employees?.branch_id === branch)); } else setSaved([]);
@@ -50,10 +50,13 @@ export default function Payroll() {
     setInp(next); setRows([]); setAtt(sum);
     setMsg(`Attendance pulled for ${n} employee(s): unpaid leave days filled in. ` + (A.otEnabled ? `Overtime pay filled in (basic ÷ ${A.daysPerMonth} ÷ ${A.hoursPerDay} × ${A.otRate}).` : 'Overtime is OFF: hours are shown but no overtime pay is added.') + internMsg + (miss ? ` ${miss} person(s) have a missing clock-out in this month. Please check in Attendance.` : '') + (unl.length ? ` NOT LINKED to Attendance (no hours pulled): ${unl.slice(0, 8).join(', ')}${unl.length > 8 ? ` and ${unl.length - 8} more` : ''}. Give them the same IC number or exact name in both systems.` : '') + ' Check the figures, then press Calculate.');
   }
-  async function calculate() {
+  // keepPcbFor: when only one person's Basic was edited, the other people's manually typed PCB stays
+  async function calculate(nextInp?: any, keepPcbFor?: string) {
+    const cur = nextInp || inp;
     if (!emps.length) { setMsg(t('No employees to calculate. Import employees first (Employees → Import).')); return; }
     setMsg('');
-    if (Object.values(inp).some((v: any) => v?.pcb !== undefined)) setInp(Object.fromEntries(Object.entries(inp).map(([k, v]: any) => { const { pcb, ...rest } = v; return [k, rest]; })));   // a new calculation starts from the calculated PCB again
+    if (Object.values(cur).some((v: any) => v?.pcb !== undefined)) setInp(Object.fromEntries(Object.entries(cur).map(([k, v]: any) => { if (keepPcbFor && k !== keepPcbFor) return [k, v]; const { pcb, ...rest } = v; return [k, rest]; })));
+    else if (nextInp) setInp(nextInp);   // a new calculation starts from the calculated PCB again
     const S = await loadSettings(company.id);
     const { data: prev, error: pe } = await supabase.from('payslips').select('employee_id,gross,epf_ee,socso_ee,eis_ee,pcb,zakat,payroll_runs!inner(period_year,period_month)').eq('payroll_runs.period_year', y).lt('payroll_runs.period_month', m);
     if (pe) { setMsg('Could not read earlier payslips: ' + pe.message); return; }
@@ -73,11 +76,11 @@ export default function Payroll() {
       stale.length ? `Salary history is out of date for: ${stale.slice(0, 6).join(', ')}${stale.length > 6 ? ` and ${stale.length - 6} more` : ''} (the latest history row differs from the salary on the employee record). Open the employee and fix the Salary history.` : '',
       gaps.length ? `No earlier months of ${y} are saved for: ${gaps.slice(0, 6).join(', ')}${gaps.length > 6 ? ` and ${gaps.length - 6} more` : ''}. PCB may be too high. Run and save the earlier months first, or enter Opening balances.` : ''].filter(Boolean).join(' ');
     if (warn) setMsg(warn);
-    setRows(emps.map(e => { const i = inp[e.id] || {}; const t0 = ytd[e.id] || { g: 0, k: 0, p: 0, z: 0, se: 0 }; const bs = basicFor(e);
+    setRows(emps.map(e => { const i = cur[e.id] || {}; const t0 = ytd[e.id] || { g: 0, k: 0, p: 0, z: 0, se: 0 }; const bs0 = basicFor(e), ov = cur[e.id]?.basic; const bs = ov !== undefined && ov !== '' && !isNaN(+ov) && +ov >= 0 ? Math.round(+ov * 100) / 100 : bs0;   // HR may type a different Basic after Calculate (leaver / joiner part month)
       const kids = (e.children || []).map((c: any) => { const under18 = c.band ? c.band === 'Under 18' : (c.age ?? 0) < 18; return { under18, tertiary: !under18 && !!c.studying, oku: !!c.oku, share: (c.pcb_pct ?? 100) / 100 }; });
       const res = calcMonthlyPayslip({ basic: bs, additions: +(i.add || 0), unpaidLeaveDays: +(i.days || 0), unpaidDivisor: isIntern(e, S) ? (S.attendance?.internDivisor || DEFAULT_SETTINGS.attendance!.internDivisor) : undefined, otherDeductions: +(i.ded || 0), age: ageOn(e.dob, new Date(y, m - 1, 28)), epfContributing: e.epf_contributing, epfEmployeeRate: +e.epf_employee_rate, voluntaryEmployeeRate: +e.epf_vol_employee_rate, voluntaryEmployerRate: +e.epf_vol_employer_rate, socso: e.socso_category, skbbk: !!e.non_employment_injury, period: { year: y, month: m }, eisContributing: e.eis_contributing, hrdfSubject: e.hrdf_subject, zakat: +(i.zakat || 0),
         pcb: { ytdGross: t0.g, ytdEpf: t0.k, remainingMonths: 12 - m, otherRelief: +(e.tax_relief_other || 0), disabled: e.ability_status === 'Disabled', spouseDisabled: e.marital_status === 'Married' && e.spouse_ability === 'Disabled', spouseNotWorking: e.marital_status === 'Married' && /^(unemployed|not working|no)/i.test(String(e.spouse_employment || '')), children: kids, ytdPcbPaid: t0.p, ytdZakat: t0.z, ytdSocsoEis: t0.se } }, S);
-      return { e, i, res, bs }; }));
+      return { e, i, res, bs, bs0 }; }));
   }
   async function save(final: boolean) {
     let r = run; if (!r) { const { data, error } = await supabase.from('payroll_runs').insert({ company_id: company.id, period_year: y, period_month: m }).select().single(); if (error) { setMsg(error.message); return; } r = data; }
@@ -87,6 +90,18 @@ export default function Payroll() {
     setRun(r); setSaved(recs); setMsg(final ? t('Finalized — staff can now see their payslips.') : t('Draft saved.'));
   }
   const set = (id: string, k: string, v: string) => setInp({ ...inp, [id]: { ...inp[id], [k]: v } });
+  // Basic edited after Calculate: everything on that payslip (gross, EPF, SOCSO, EIS, PCB, net) is calculated again from the new Basic.
+  function commitBasic(id: string) {
+    const v = inp[id]?.basic, row = rows0.find((x: any) => x.e.id === id); if (!row || v === undefined) return;
+    if (v === '') { const n = { ...inp, [id]: { ...inp[id] } }; delete n[id].basic; calculate(n, id); return; }   // empty box = back to the normal Basic
+    if (isNaN(+v) || +v < 0) { setMsg(t('Basic must be a number of 0 or more.')); return; }
+    if (Math.round(+v * 100) / 100 === row.bs) return;
+    calculate(inp, id);
+  }
+  // Suggested part-month Basic for someone who joined or left inside this month (calendar days). HR can type any other amount.
+  const part = (e: any, base: number) => { const ym = `${y}-${String(m).padStart(2, '0')}`, dim = new Date(y, m, 0).getDate();
+    const s0 = e.start_date && String(e.start_date).slice(0, 7) === ym ? +String(e.start_date).slice(8, 10) : 1, l0 = e.last_day && String(e.last_day).slice(0, 7) === ym ? +String(e.last_day).slice(8, 10) : dim;
+    if (s0 === 1 && l0 === dim) return null; const d = Math.max(0, l0 - s0 + 1); return { d, dim, amt: Math.round(base * d / dim * 100) / 100 }; };
   // payslip-shaped rows for the summary + totals: live calculation if present, else what is saved for this month
   const live = rows.map(({ res }) => ({ gross: res.gross, net_pay: res.netPay, epf_ee: res.epf.employee, socso_ee: res.socso.employee, eis_ee: res.eis.employee, pcb: res.pcb, zakat: res.zakat, epf_er: res.epf.employer, socso_er: res.socso.employer, eis_er: res.eis.employer, hrdf: res.hrdf }));
   const sumRows = live.length ? live : saved; const T = (k: string) => fmt(sumMoney(live, r => r[k]));
@@ -101,7 +116,7 @@ export default function Payroll() {
     <select className="inp w-auto" value={m} onChange={e => setM(+e.target.value)}>{months.map((n, i) => <option key={i} value={i + 1}>{n}</option>)}</select>
     <input className="inp w-24" type="number" value={y} onChange={e => setY(+e.target.value)} />
     <button className="btn2" onClick={pullAttendance} disabled={locked}>{t('Pull from Attendance')}</button>
-    <button className="btn" onClick={calculate} disabled={locked}>{t('Calculate')}</button>
+    <button className="btn" onClick={() => calculate()} disabled={locked}>{t('Calculate')}</button>
     <button className="btn2" onClick={() => save(false)} disabled={locked || !rows.length}>{t('Save draft')}</button>
     <button className="btn" onClick={() => confirm(t('Finalize? Staff will see payslips.')) && save(true)} disabled={locked || !rows.length}>{t('Finalize')}</button></div>
     {msg && <p className="text-sm">{msg}</p>}
@@ -114,11 +129,14 @@ export default function Payroll() {
       {att.map(a => <tr key={a.id}><td>{a.name}</td><td>{a.days}</td><td>{a.worked}</td><td>{a.brk}</td><td>{a.ot}</td><td>{a.rest}</td><td>{a.paid}</td><td>{a.unpaid}{a.intern ? <span className="text-xs text-slate-500"> ({t('Intern')}: {a.leave} {t('leave')} + {a.absent} {t('absent')})</span> : ''}</td><td>{fmt(a.otPay)}</td><td>{a.missing ? <span className="text-amber-700 text-xs">{t('Missing clock-out')}</span> : ''}</td></tr>)}</tbody></table></div>}
     <div className="grid xl:grid-cols-[1fr_minmax(340px,420px)] gap-4 items-start">
       <div className="space-y-2"><div className="card overflow-x-auto"><table className="w-full"><thead><tr><th>{t('Employee')}</th><th>{t('Basic')}</th><th>{t('Unpaid days')}</th><th>{t('Additions')}</th><th>{t('Other ded.')}</th><th>{t('Zakat')}</th>{rows.length > 0 && <><th>{t('Gross')}</th><th>{t('EPF (Employee)')}</th><th>{t('SOCSO (Employee)')}</th><th>{t('EIS (Employee)')}</th><th>{t('PCB')}</th><th>{t('Net')}</th><th>{t('EPF (Employer)')}</th><th>{t('SOCSO (Employer)')}</th><th>{t('EIS (Employer)')}</th><th>{t('HRDF (Employer)')}</th><th>{t('ER cost')}</th></>}</tr></thead><tbody>
-        {emps.map(e => { const r = rows.find(x => x.e.id === e.id)?.res; return <tr key={e.id}><td>{e.full_name}</td><td>{fmt(rows0.find((x: any) => x.e.id === e.id)?.bs ?? e.basic_salary)}</td>
+        {emps.map(e => { const r = rows.find(x => x.e.id === e.id)?.res; return <tr key={e.id}><td>{e.full_name}</td><td>{(() => { const r0 = rows0.find((x: any) => x.e.id === e.id); if (!r0 || locked) return fmt(r0?.bs ?? e.basic_salary); const sg = r0.bs === r0.bs0 ? part(e, r0.bs0) : null;
+            return <div><input className={'inp w-24 ' + (r0.bs !== r0.bs0 ? 'border-amber-500 bg-amber-50' : '')} inputMode="decimal" title={t('Basic can be edited here after Calculate and before Finalize (for example when someone leaves part-way through the month). Clear the box to go back to {basic}.', { basic: fmt(r0.bs0) })} value={inp[e.id]?.basic !== undefined ? inp[e.id].basic : r0.bs.toFixed(2)} onChange={ev => set(e.id, 'basic', ev.target.value)} onBlur={() => commitBasic(e.id)} onKeyDown={ev => { if (ev.key === 'Enter') (ev.target as HTMLInputElement).blur(); }} />
+              {sg && <div className="text-[11px] text-slate-500 whitespace-nowrap">{sg.d}/{sg.dim} {t('days')}: <button type="button" className="underline text-indigo-700" onClick={() => { const n = { ...inp, [e.id]: { ...inp[e.id], basic: sg.amt.toFixed(2) } }; setInp(n); calculate(n, e.id); }}>{t('use')} {fmt(sg.amt)}</button></div>}</div>; })()}</td>
           {['days', 'add', 'ded', 'zakat'].map(k => <td key={k}><input className="inp w-20" disabled={locked} value={inp[e.id]?.[k] || ''} onChange={ev => set(e.id, k, ev.target.value)} /></td>)}
           {r && <><td>{fmt(r.gross)}</td><td>{fmt(r.epf.employee)}</td><td>{fmt(r.socso.employee)}</td><td>{fmt(r.eis.employee)}</td><td><input className={'inp w-20 ' + (rows.find(x => x.e.id === e.id)?.edited ? 'border-amber-500 bg-amber-50' : '')} disabled={locked} inputMode="decimal" title={t('PCB can be edited here before you press Finalize. Clear the box to go back to the calculated amount.')} value={inp[e.id]?.pcb !== undefined ? inp[e.id].pcb : rows.find(x => x.e.id === e.id)?.res0.pcb.toFixed(2)} onChange={ev => set(e.id, 'pcb', ev.target.value)} onBlur={() => { if (inp[e.id]?.pcb === '') { const n = { ...inp, [e.id]: { ...inp[e.id] } }; delete n[e.id].pcb; setInp(n); } }} /></td><td className="font-medium">{fmt(r.netPay)}</td><td>{fmt(r.epf.employer)}</td><td>{fmt(r.socso.employer)}</td><td>{fmt(r.eis.employer)}</td><td>{fmt(r.hrdf)}</td><td>{fmt(r.employerCost)}</td></>}</tr>; })}</tbody>
         {rows.length > 0 && <tfoot><tr className="font-semibold bg-slate-50"><td>{t('Total')}</td><td colSpan={5}></td><td>{T('gross')}</td><td>{T('epf_ee')}</td><td>{T('socso_ee')}</td><td>{T('eis_ee')}</td><td>{T('pcb')}</td><td>{T('net_pay')}</td><td>{T('epf_er')}</td><td>{T('socso_er')}</td><td>{T('eis_er')}</td><td>{T('hrdf')}</td><td>{fmt(summarizeCost(live))}</td></tr></tfoot>}</table></div>
-        <p className="text-xs text-slate-500">{t('Unpaid leave = Basic ÷ 26 × days. Rates are loaded from Settings → Payroll Settings. PCB can be edited in its box after Calculate and before Finalize (edited boxes turn yellow). Finalized payslips: Dashboard (staff) or Reports.')}</p></div>
+        <p className="text-xs text-slate-500">{t('Unpaid leave = Basic ÷ 26 × days. Rates are loaded from Settings → Payroll Settings. PCB can be edited in its box after Calculate and before Finalize (edited boxes turn yellow). Finalized payslips: Dashboard (staff) or Reports.')}</p>
+        <p className="text-xs text-slate-500">{t('Someone leaving or joining part-way through the month: after Calculate, change the Basic box to the amount for the days worked (the suggestion under the box uses calendar days). EPF, SOCSO, EIS, PCB and net pay are calculated again from it. Do not also fill Unpaid days for the same days. The employee record and Salary history are not changed.')}</p></div>
       <div className="space-y-1">{live.length > 0 && <p className="text-xs text-indigo-700">{t('Live calculation (not saved yet)')}</p>}
         {sumRows.length ? <PayrollSummary rows={sumRows} title={`${t('Payroll')} ${label}`} status={live.length ? undefined : run?.status} note={t('Totals are exact sums of the employee amounts for {month} (no rounding).', { month: label })} /> : <div className="card text-sm text-slate-500">{t('Calculate to see the summary.')}</div>}</div></div></div>);
 }
