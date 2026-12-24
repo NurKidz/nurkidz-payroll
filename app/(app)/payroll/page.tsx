@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase';
 import { calcMonthlyPayslip, DEFAULT_SETTINGS } from '@/lib/malaysia-payroll'; import { ageOn, fmt, loadSettings, sumMoney } from '@/lib/util'; import { useT } from '@/lib/i18n';
 import PayrollSummary from '@/components/PayrollSummary';
+// Numbers typed or pasted with commas or RM (for example 29,316.90 copied from Payroll Panda) are read correctly. Before, a comma made the box count as 0.
+const num = (x: any) => Number(String(x ?? '').replace(/[^0-9.\-]/g, '')) || 0;
 export default function Payroll() {
   const { isAdmin, company, branch } = useApp(); const { t, months } = useT(); const now = new Date();
   const [y, setY] = useState(now.getFullYear()), [m, setM] = useState(now.getMonth() + 1);
@@ -76,15 +78,15 @@ export default function Payroll() {
       stale.length ? `Salary history is out of date for: ${stale.slice(0, 6).join(', ')}${stale.length > 6 ? ` and ${stale.length - 6} more` : ''} (the latest history row differs from the salary on the employee record). Open the employee and fix the Salary history.` : '',
       gaps.length ? `No earlier months of ${y} are saved for: ${gaps.slice(0, 6).join(', ')}${gaps.length > 6 ? ` and ${gaps.length - 6} more` : ''}. PCB may be too high. Run and save the earlier months first, or enter Opening balances.` : ''].filter(Boolean).join(' ');
     if (warn) setMsg(warn);
-    setRows(emps.map(e => { const i = cur[e.id] || {}; const t0 = ytd[e.id] || { g: 0, k: 0, p: 0, z: 0, se: 0 }; const bs0 = basicFor(e), ov = cur[e.id]?.basic; const bs = ov !== undefined && ov !== '' && !isNaN(+ov) && +ov >= 0 ? Math.round(+ov * 100) / 100 : bs0;   // HR may type a different Basic after Calculate (leaver / joiner part month)
+    setRows(emps.map(e => { const i = cur[e.id] || {}; const t0 = ytd[e.id] || { g: 0, k: 0, p: 0, z: 0, se: 0 }; const bs0 = basicFor(e), ov = cur[e.id]?.basic; const bs = ov !== undefined && /\d/.test(String(ov)) && num(ov) >= 0 ? Math.round(num(ov) * 100) / 100 : bs0;   // HR may type a different Basic after Calculate (leaver / joiner part month)
       const kids = (e.children || []).map((c: any) => { const under18 = c.band ? c.band === 'Under 18' : (c.age ?? 0) < 18; return { under18, tertiary: !under18 && !!c.studying, oku: !!c.oku, share: (c.pcb_pct ?? 100) / 100 }; });
-      const res = calcMonthlyPayslip({ basic: bs, additions: +(i.add || 0), unpaidLeaveDays: +(i.days || 0), unpaidDivisor: isIntern(e, S) ? (S.attendance?.internDivisor || DEFAULT_SETTINGS.attendance!.internDivisor) : undefined, otherDeductions: +(i.ded || 0), age: ageOn(e.dob, new Date(y, m - 1, 28)), epfContributing: e.epf_contributing, epfEmployeeRate: +e.epf_employee_rate, voluntaryEmployeeRate: +e.epf_vol_employee_rate, voluntaryEmployerRate: +e.epf_vol_employer_rate, socso: e.socso_category, skbbk: !!e.non_employment_injury, period: { year: y, month: m }, eisContributing: e.eis_contributing, hrdfSubject: e.hrdf_subject, zakat: +(i.zakat || 0),
+      const res = calcMonthlyPayslip({ basic: bs, additions: num(i.add), unpaidLeaveDays: num(i.days), unpaidDivisor: isIntern(e, S) ? (S.attendance?.internDivisor || DEFAULT_SETTINGS.attendance!.internDivisor) : undefined, otherDeductions: num(i.ded), age: ageOn(e.dob, new Date(y, m - 1, 28)), epfContributing: e.epf_contributing, epfEmployeeRate: +e.epf_employee_rate, voluntaryEmployeeRate: +e.epf_vol_employee_rate, voluntaryEmployerRate: +e.epf_vol_employer_rate, socso: e.socso_category, skbbk: !!e.non_employment_injury, period: { year: y, month: m }, eisContributing: e.eis_contributing, hrdfSubject: e.hrdf_subject, zakat: num(i.zakat),
         pcb: { ytdGross: t0.g, ytdEpf: t0.k, remainingMonths: 12 - m, otherRelief: +(e.tax_relief_other || 0), disabled: e.ability_status === 'Disabled', spouseDisabled: e.marital_status === 'Married' && e.spouse_ability === 'Disabled', spouseNotWorking: e.marital_status === 'Married' && /^(unemployed|not working|no)/i.test(String(e.spouse_employment || '')), children: kids, ytdPcbPaid: t0.p, ytdZakat: t0.z, ytdSocsoEis: t0.se } }, S);
       return { e, i, res, bs, bs0 }; }));
   }
   async function save(final: boolean) {
     let r = run; if (!r) { const { data, error } = await supabase.from('payroll_runs').insert({ company_id: company.id, period_year: y, period_month: m }).select().single(); if (error) { setMsg(error.message); return; } r = data; }
-    const recs = rows.map(({ e, i, res, bs }: any) => ({ run_id: r.id, company_id: company.id, employee_id: e.id, basic: bs ?? e.basic_salary, additions: +(i.add || 0), unpaid_leave: res.unpaidLeave, gross: res.gross, epf_ee: res.epf.employee, socso_ee: res.socso.employee, eis_ee: res.eis.employee, pcb: res.pcb, zakat: res.zakat, other_deductions: +(i.ded || 0), net_pay: res.netPay, epf_er: res.epf.employer, socso_er: res.socso.employer, eis_er: res.eis.employer, hrdf: res.hrdf }));
+    const recs = rows.map(({ e, i, res, bs }: any) => ({ run_id: r.id, company_id: company.id, employee_id: e.id, basic: bs ?? e.basic_salary, additions: num(i.add), unpaid_leave: res.unpaidLeave, gross: res.gross, epf_ee: res.epf.employee, socso_ee: res.socso.employee, eis_ee: res.eis.employee, pcb: res.pcb, zakat: res.zakat, other_deductions: num(i.ded), net_pay: res.netPay, epf_er: res.epf.employer, socso_er: res.socso.employer, eis_er: res.eis.employer, hrdf: res.hrdf }));
     const { error } = await supabase.from('payslips').upsert(recs, { onConflict: 'run_id,employee_id' }); if (error) { setMsg(error.message); return; }
     if (final) { const { error: fe } = await supabase.from('payroll_runs').update({ status: 'finalized' }).eq('id', r.id); if (fe) { setMsg(fe.message); return; } r = { ...r, status: 'finalized' }; }
     setRun(r); setSaved(recs); setMsg(final ? t('Finalized — staff can now see their payslips.') : t('Draft saved.'));
@@ -94,8 +96,8 @@ export default function Payroll() {
   function commitBasic(id: string) {
     const v = inp[id]?.basic, row = rows0.find((x: any) => x.e.id === id); if (!row || v === undefined) return;
     if (v === '') { const n = { ...inp, [id]: { ...inp[id] } }; delete n[id].basic; calculate(n, id); return; }   // empty box = back to the normal Basic
-    if (isNaN(+v) || +v < 0) { setMsg(t('Basic must be a number of 0 or more.')); return; }
-    if (Math.round(+v * 100) / 100 === row.bs) return;
+    if (!/\d/.test(String(v)) || num(v) < 0) { setMsg(t('Basic must be a number of 0 or more.')); return; }
+    if (Math.round(num(v) * 100) / 100 === row.bs) return;
     calculate(inp, id);
   }
   // Suggested part-month Basic for someone who joined or left inside this month (calendar days). HR can type any other amount.
@@ -106,7 +108,7 @@ export default function Payroll() {
   const live = rows.map(({ res }) => ({ gross: res.gross, net_pay: res.netPay, epf_ee: res.epf.employee, socso_ee: res.socso.employee, eis_ee: res.eis.employee, pcb: res.pcb, zakat: res.zakat, epf_er: res.epf.employer, socso_er: res.socso.employer, eis_er: res.eis.employer, hrdf: res.hrdf }));
   const sumRows = live.length ? live : saved; const T = (k: string) => fmt(sumMoney(live, r => r[k]));
   async function saveOpening() {
-    const recs = emps.map((e: any) => { const v = op[e.id] || {}; return { company_id: company.id, employee_id: e.id, period_year: y, gross: +v.g || 0, epf: +v.k || 0, pcb: +v.p || 0, zakat: +v.z || 0, socso: +v.s || 0, eis: +v.i || 0 }; });
+    const recs = emps.map((e: any) => { const v = op[e.id] || {}; return { company_id: company.id, employee_id: e.id, period_year: y, gross: num(v.g), epf: num(v.k), pcb: num(v.p), zakat: num(v.z), socso: num(v.s), eis: num(v.i) }; });
     const { error } = await supabase.from('payroll_opening').upsert(recs, { onConflict: 'employee_id,period_year' });
     setMsg(error ? 'Opening balances NOT saved: ' + error.message + (/payroll_opening|relation/i.test(error.message) ? ' — run supabase/9_opening_balances.sql in Supabase first.' : '') : 'Opening balances saved. Press Calculate again.');
   }

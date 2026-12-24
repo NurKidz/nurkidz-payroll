@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react'; import Link from 'next/link'; import { useParams } from 'next/navigation';
-import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase'; import { DEFAULT_SETTINGS } from '@/lib/malaysia-payroll'; import { jsonSafe, loadSettings } from '@/lib/util'; import { useT } from '@/lib/i18n';
-const TABS: [string, string][] = [['company', 'Company'], ['payroll', 'Payroll rates'], ['integrations', 'Integrations'], ['users', 'Manage users']];
+import { useApp } from '@/lib/auth'; import { supabase } from '@/lib/supabase'; import { DEFAULT_SETTINGS } from '@/lib/malaysia-payroll'; import { jsonSafe, loadSettings } from '@/lib/util'; import { useT } from '@/lib/i18n'; import DataBackup from '@/components/DataBackup';
+const TABS: [string, string][] = [['company', 'Company'], ['payroll', 'Payroll rates'], ['integrations', 'Integrations'], ['users', 'Manage users'], ['backup', 'Data backup']];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export default function Settings() {
   const { tab } = useParams() as any; const { isAdmin, company, branches, profile, reload } = useApp(); const { t } = useT(); const [msg, setMsg] = useState<{ t: string; bad?: boolean } | null>(null);
@@ -16,7 +16,8 @@ export default function Settings() {
     {tab === 'company' && <Company key={company.id} company={company} branches={branches} run={run} />}
     {tab === 'payroll' && <PayrollRates company={company} run={run} setMsg={setMsg} />}
     {tab === 'integrations' && <Jibble company={company} run={run} />}
-    {tab === 'users' && <Users company={company} me={profile} run={run} setMsg={setMsg} />}</div>);
+    {tab === 'users' && <Users company={company} me={profile} run={run} setMsg={setMsg} />}
+    {tab === 'backup' && <DataBackup />}</div>);
 }
 function Company({ company, branches, run }: any) {
   const { t } = useT(); const [c, setC] = useState<any>(company), [nb, setNb] = useState('');
